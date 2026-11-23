@@ -3,6 +3,18 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.0: instant start, accounts and Browse Modrinth
+
+- Minecraft gets ready in the background while the launcher is open: hidden, silent and at low priority. Once it has loaded, PLAY opens it instantly, straight into CubeCraft if that's where you play. The switch is in Settings, "Get Minecraft ready in the background". It uses about 2.5 GB of memory while it waits, and Minecraft starts the usual way when memory is short or you play in full screen.
+- CubeCraft's resource pack comes downloaded and switched on before you join, so your first join no longer stops for about 25 seconds to load it.
+- New: **Accounts**. Your face and name sit at the top left of the title screen: click them to see every Microsoft account you've signed in, and click another to play as it straight away, without closing Minecraft. **Add account** signs one more in through your browser. The launcher has the same list: click your name at the top right to switch accounts, add one, or sign one out. PLAY starts with the account you picked last.
+- New: **Browse Modrinth**, under Get more on the Mods page: search Modrinth for any mod that works with this pack, popular ones first, and Add one. It's ready the next time Minecraft starts, with any libraries it needs. Remove takes it out again once you close Minecraft.
+- Mods (Right Shift, or Mods on the title screen) now lists every mod you have, by its real name, with a line saying what it does, grouped into CubeCraft, Video and performance, Extras, Tools and Libraries. Search finds mods by what they do too (try "zoom").
+- Every mod's page looks the same: what it does, then its settings as switches, sliders and choices. Cube Utility, Spectator Inside, CubeCraft Level + Rank and CubeCraft AutoVote show their settings right there now; mods with a screen of their own get an Open button. Eggwars Optimizer's page explains what it does.
+- New: the tab list shows the launcher's mark, the gold cube, in front of everyone who plays with Cube Utility Client too.
+- Every start is a second or two quicker, and the character on Home moves smoothly at your screen's full frame rate.
+- Fixed: Get more showed nothing on the title screen, and Sodium showed a red warning about CubeCraft's resource pack on every start.
+
 ## Spectator Inside 1.4.0
 
 - Inside another player in spectator mode you now see their hotbar where yours would be, pieced together from what you see them hold, with their off-hand item and the name of each item they switch to.
