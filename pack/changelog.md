@@ -3,6 +3,10 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.1: smoother CubeCraft lobbies
+
+- In CubeCraft's main lobby, floating decorations, cosmetics and holograms more than 16 blocks away are no longer drawn. They took about half of every lobby frame, so a full lobby now runs about 25% faster. Everything nearby, and everything in games, looks the same as before.
+
 ## Cube Utility Client 1.2.0: instant start, accounts and Browse Modrinth
 
 - Minecraft gets ready in the background while the launcher is open: hidden, silent and at low priority. Once it has loaded, PLAY opens it instantly, straight into CubeCraft if that's where you play. The switch is in Settings, "Get Minecraft ready in the background". It uses about 2.5 GB of memory while it waits, and Minecraft starts the usual way when memory is short or you play in full screen.
