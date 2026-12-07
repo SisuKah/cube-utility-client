@@ -6,6 +6,7 @@
   "client": [
     "AbstractButtonMixin",
     "AbstractSliderButtonMixin",
+    "DisplayMixin",
     "FontMixin",
     "GuiMixin",
     "KeyBindsListMixin",

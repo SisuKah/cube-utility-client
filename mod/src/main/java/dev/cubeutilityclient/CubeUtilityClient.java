@@ -3,6 +3,7 @@ package dev.cubeutilityclient;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
 import dev.cubeutilityclient.compat.ModMenuCompat;
+import dev.cubeutilityclient.lobby.LobbyDecorations;
 import dev.cubeutilityclient.render.Pipelines;
 import dev.cubeutilityclient.settings.SettingsScreen;
 import dev.cubeutilityclient.shelf.Shelf;
@@ -52,6 +53,9 @@ public final class CubeUtilityClient implements ClientModInitializer {
 
         // The tab marker: who else on the server plays with the client.
         ClientTickEvents.END_CLIENT_TICK.register(OnlinePlayers::tick);
+
+        // Faster CubeCraft lobbies: far floating decorations aren't drawn there.
+        ClientTickEvents.END_CLIENT_TICK.register(LobbyDecorations::tick);
 
         // In a world with no menu open, the key works like any other.
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
