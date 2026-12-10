@@ -165,6 +165,14 @@ file = "configs/config/resourcepackchecker/resourcepackchecker.properties"
 path = "config/resourcepackchecker/resourcepackchecker.properties"
 policy = "if-missing"
 
+# Packet Logger starts switched off (F7 switches it on): on, it formats every packet before the
+# packet goes out or comes in, which a hit shouldn't wait for. Only that one setting; the rest
+# are the mod's own defaults, never my choices.
+[[configs]]
+file = "configs/config/packetlogger.json"
+path = "config/packetlogger.json"
+policy = "if-missing"
+
 # CubeCraft's resource pack, downloaded ahead of time to where Minecraft keeps server packs and
 # switched on before the game starts (by launchers from 1.2), so joining CubeCraft doesn't stop
 # for about 25 seconds to download and load it. Server Resource Pack Checker above is what lists
