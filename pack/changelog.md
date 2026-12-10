@@ -3,6 +3,14 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.2: lower latency in PvP
+
+- No more tiny freezes in fights. Java now clears Minecraft's memory while the game keeps running, instead of stopping it to do that: before, Minecraft stood still for 15 to 30 ms every few seconds (up to 55 ms on slower PCs), and a hit, a knockback or an opponent's move that came in then had to wait. The FPS counter can read a few percent lower, but frames now come evenly. This comes with launcher 1.2.1, which installs itself; PCs with fewer than four processor threads, and Windows 10 older than version 1803, keep the old way.
+- While you play, Minecraft now runs a step ahead of your other programs, so a browser or an update in the background can't hold up a fight.
+- Opponents stepping out from behind a wall, and arrows, pearls, fishing rods and potions coming over one, show up the moment you can see them. Before, they could stay invisible for up to a quarter of a second.
+- Minecraft's network thread, which reads hits, knockback and positions from the server and sends yours, now gets the same head start as the game itself, so it never waits behind other work.
+- Packet Logger, a tool for looking at what servers send, now starts switched off, because it slowed every packet down a little. F7 switches it back on.
+
 ## Cube Utility Client 1.2.1: smoother CubeCraft lobbies
 
 - In CubeCraft's main lobby, floating decorations, cosmetics and holograms more than 16 blocks away are no longer drawn. They took about half of every lobby frame, so a full lobby now runs about 25% faster. Everything nearby, and everything in games, looks the same as before.
