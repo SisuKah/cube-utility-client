@@ -814,12 +814,8 @@ async fn spawn_game(app: &AppHandle, launcher: &Launcher, plan: &GamePlan, accou
         .stdin(if options.background { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // CREATE_NO_WINDOW, and a step above other programs while someone plays (below them while it
-    // waits hidden for PLAY).
     #[cfg(windows)]
-    process.creation_flags(
-        0x0800_0000 | if options.background { background::BELOW_NORMAL_PRIORITY_CLASS } else { background::ABOVE_NORMAL_PRIORITY_CLASS },
-    );
+    process.creation_flags(0x0800_0000 | if options.background { background::BELOW_NORMAL_PRIORITY_CLASS } else { 0 }); // CREATE_NO_WINDOW
     // The settings page in the game browses Modrinth and adds mods through the launcher, and the
     // title screen's Accounts switches account without closing the game.
     let game_api = crate::game_api::GameApi::open(app, &launcher.paths).await;

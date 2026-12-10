@@ -100,8 +100,10 @@ pub fn build(plan: &GamePlan, paths: &Paths, account: &Account, options: &Launch
     ]);
 
     let memory = options.memory_gb.clamp(2, 16);
+    // Java's default garbage collector (G1), on purpose. Launcher 1.2.1 switched to ZGC, which
+    // never stops the game to collect, and 1.2.2 switched back: PvP on CubeCraft felt off with it
+    // (README, "Low latency for PvP").
     let mut args = vec![format!("-Xmx{memory}G"), format!("-Xms{}G", memory.min(2))];
-    args.extend(gc_args(&Machine::current(), memory));
     args.extend(args::expand(&plan.version.arguments.jvm, &platform, &features, &vars));
     if options.background {
         args.push(BACKGROUND_PROPERTY.to_string());
@@ -109,65 +111,6 @@ pub fn build(plan: &GamePlan, paths: &Paths, account: &Account, options: &Launch
     args.push(plan.version.main_class.clone());
     args.extend(args::expand(&plan.version.arguments.game, &platform, &features, &vars));
     GameCommand { java: plan.java.clone(), args, game_dir }
-}
-
-/// The first Windows build ZGC runs on (Windows 10 version 1803). On older ones Java doesn't start
-/// at all with it.
-const ZGC_MIN_WINDOWS_BUILD: u32 = 17134;
-
-/// ZGC's own threads work next to the game's, so it needs this many logical processors.
-const ZGC_MIN_CPUS: usize = 4;
-
-/// PCs with this much memory or more let ZGC use all of Minecraft's (see `gc_args`).
-const ROOMY_MEMORY_GB: u64 = 16;
-
-/// The PC the game starts on, as far as the garbage collector cares.
-struct Machine {
-    cpus: usize,
-    /// Windows' build number (19045 is Windows 10 22H2), when it could be read.
-    windows_build: Option<u32>,
-    x64: bool,
-    /// The PC's memory in whole gigabytes, when it could be read.
-    memory_gb: Option<u64>,
-}
-
-impl Machine {
-    fn current() -> Self {
-        Self {
-            cpus: std::thread::available_parallelism().map_or(1, |cpus| cpus.get()),
-            windows_build: sysinfo::System::kernel_version().ok().and_then(|build| build.trim().parse().ok()),
-            x64: cfg!(target_arch = "x86_64"),
-            memory_gb: crate::system::total_memory_gb(),
-        }
-    }
-}
-
-/// Java's garbage collector, picked for PvP, for a game that may use `heap_gb`. Minecraft makes
-/// garbage fast, and Java's default collector (G1) clears it by stopping the whole game every few
-/// seconds, so a frame comes late and a hit, a knockback or a position waits that long: 14 to 34
-/// ms each time on a 7700K, 20 to 46 ms on four cores and 27 to 55 ms on two (measured with the
-/// pack on 26.3, a minute of flying over new land; Mojang's own G1 settings did the same). ZGC
-/// does that work while the game runs and never stopped it for as long as a millisecond: on the
-/// 7700K no frame took over 10 ms (G1 left 15 over 16.7 ms), for 5 to 8% fewer frames a second
-/// (820 instead of 890), with 4, 3 or 2 GB and on four and two cores alike, and it never held the
-/// game up waiting for memory. PCs it can't run on keep G1.
-///
-/// Between collections ZGC lets the heap fill up to the limit (3.8 of 4 GB, where G1 stayed at
-/// 2), and on a PC without memory to spare that makes Windows page, which stalls the game far
-/// longer than any collector. There it aims at 2 GB, or half of a bigger limit, and only goes
-/// over when it must: 2.1 GB in use, still no frame over 16.7 ms.
-fn gc_args(machine: &Machine, heap_gb: u32) -> Vec<String> {
-    let zgc = machine.x64 && machine.cpus >= ZGC_MIN_CPUS && machine.windows_build.is_some_and(|build| build >= ZGC_MIN_WINDOWS_BUILD);
-    if !zgc {
-        return Vec::new();
-    }
-    let mut args = vec!["-XX:+UseZGC".to_string()];
-    let roomy = machine.memory_gb.is_some_and(|gb| gb >= ROOMY_MEMORY_GB);
-    let aim_gb = (heap_gb / 2).max(2);
-    if !roomy && aim_gb < heap_gb {
-        args.push(format!("-XX:SoftMaxHeapSize={aim_gb}G"));
-    }
-    args
 }
 
 fn text(path: &Path) -> String {
@@ -243,33 +186,6 @@ mod tests {
         assert!(cmd.args.contains(&"-DFabricMcEmu= net.minecraft.client.main.Main ".to_string()));
         let main = cmd.args.iter().position(|a| a == "net.fabricmc.loader.impl.launch.knot.KnotClient").unwrap();
         assert_eq!(cmd.args[main + 1..], ["--username", "Steve", "--accessToken", "secret-token"]);
-        // The collector this PC gets, if not G1, sits with the memory settings.
-        let gc = gc_args(&Machine::current(), 6);
-        assert_eq!(cmd.args[2..2 + gc.len()], gc);
-    }
-
-    #[test]
-    fn zgc_where_it_runs_and_g1_everywhere_else() {
-        let pc = |cpus, windows_build, x64| Machine { cpus, windows_build, x64, memory_gb: Some(32) };
-        assert_eq!(gc_args(&pc(8, Some(19045), true), 4), ["-XX:+UseZGC"], "Windows 10 22H2");
-        assert_eq!(gc_args(&pc(4, Some(26100), true), 4), ["-XX:+UseZGC"], "Windows 11 24H2 on four threads");
-        assert_eq!(gc_args(&pc(16, Some(17134), true), 4), ["-XX:+UseZGC"], "Windows 10 1803, the first that runs it");
-        assert!(gc_args(&pc(8, Some(14393), true), 4).is_empty(), "Windows 10 1607 (LTSB 2016) can't start Java with ZGC");
-        assert!(gc_args(&pc(8, None, true), 4).is_empty(), "an unknown Windows keeps G1");
-        assert!(gc_args(&pc(2, Some(19045), true), 4).is_empty(), "too few processors for ZGC's own threads");
-        assert!(gc_args(&pc(8, Some(26100), false), 4).is_empty(), "Windows on Arm keeps G1");
-    }
-
-    #[test]
-    fn zgc_keeps_to_what_g1_used_without_memory_to_spare() {
-        let pc = |memory_gb| Machine { cpus: 8, windows_build: Some(19045), x64: true, memory_gb };
-        assert_eq!(gc_args(&pc(Some(8)), 3), ["-XX:+UseZGC", "-XX:SoftMaxHeapSize=2G"], "8 GB and its default");
-        assert_eq!(gc_args(&pc(Some(8)), 4), ["-XX:+UseZGC", "-XX:SoftMaxHeapSize=2G"]);
-        assert_eq!(gc_args(&pc(Some(12)), 6), ["-XX:+UseZGC", "-XX:SoftMaxHeapSize=3G"], "half of a bigger limit");
-        assert_eq!(gc_args(&pc(Some(4)), 2), ["-XX:+UseZGC"], "2 GB is the aim already");
-        assert_eq!(gc_args(&pc(None), 4), ["-XX:+UseZGC", "-XX:SoftMaxHeapSize=2G"], "unknown memory counts as tight");
-        assert_eq!(gc_args(&pc(Some(16)), 4), ["-XX:+UseZGC"], "16 GB has room for all of it");
-        assert_eq!(gc_args(&pc(Some(64)), 16), ["-XX:+UseZGC"]);
     }
 
     #[test]

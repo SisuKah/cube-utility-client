@@ -3,6 +3,10 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Launcher 1.2.2: Java's usual settings again
+
+- Minecraft runs with Java's usual memory clearing and at normal priority again, the way it did before launcher 1.2.1: PvP felt off with the new settings. The rest of the last update stays: opponents, arrows and pearls coming out from behind walls still show up straight away, Packet Logger stays off, and Minecraft's network thread keeps its head start.
+
 ## Cube Utility Client 1.2.2: lower latency in PvP
 
 - No more tiny freezes in fights. Java now clears Minecraft's memory while the game keeps running, instead of stopping it to do that: before, Minecraft stood still for 15 to 30 ms every few seconds (up to 55 ms on slower PCs), and a hit, a knockback or an opponent's move that came in then had to wait. The FPS counter can read a few percent lower, but frames now come evenly. This comes with launcher 1.2.1, which installs itself; PCs with fewer than four processor threads, and Windows 10 older than version 1803, keep the old way.

@@ -38,10 +38,8 @@ const MOD_ID: &str = "cubeutilityclient";
 
 #[cfg(windows)]
 pub(super) const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-/// A game someone plays runs a step above other programs, so a browser or an update in the
-/// background doesn't make a frame, a click or a packet wait for its turn.
 #[cfg(windows)]
-pub(super) const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -330,8 +328,8 @@ pub fn stop_on_exit(app: &AppHandle) {
     tauri::async_runtime::block_on(stop(app, "the launcher is closing"));
 }
 
-/// The game becomes an ordinary one: the priority of a game someone plays, and allowed to come to
-/// the front (the launcher has the foreground, since the player just pressed PLAY in it).
+/// The game becomes an ordinary one: normal priority, and allowed to come to the front (the
+/// launcher has the foreground, since the player just pressed PLAY in it).
 #[cfg(windows)]
 fn bring_forward(game: &GameProcess) {
     if let Some(pid) = game.child.id() {
@@ -340,7 +338,7 @@ fn bring_forward(game: &GameProcess) {
     }
     if let Some(handle) = game.child.raw_handle() {
         // SAFETY: the handle belongs to the running child and stays open while `game` lives.
-        unsafe { SetPriorityClass(handle, ABOVE_NORMAL_PRIORITY_CLASS) };
+        unsafe { SetPriorityClass(handle, NORMAL_PRIORITY_CLASS) };
     }
 }
 
