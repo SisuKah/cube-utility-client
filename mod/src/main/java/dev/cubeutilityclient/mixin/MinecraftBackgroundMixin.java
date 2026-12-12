@@ -1,11 +1,15 @@
 package dev.cubeutilityclient.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.mojang.blaze3d.platform.DisplayData;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.cubeutilityclient.background.BackgroundStart;
+import dev.cubeutilityclient.background.FullscreenLater;
 import net.minecraft.client.FramerateLimiter;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /**
  * A loaded game waiting, hidden, for PLAY draws nothing: nobody can see its window, and the space
@@ -23,5 +27,14 @@ public abstract class MinecraftBackgroundMixin {
         } else {
             original.call(advanceGameTime);
         }
+    }
+
+    /** A full screen player's game waits in a window of the usual size (see FullscreenLater). */
+    @ModifyArg(
+            method = "<init>",
+            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/platform/Window;<init>(Lcom/mojang/blaze3d/platform/WindowEventHandler;Lcom/mojang/blaze3d/platform/DisplayData;Ljava/lang/String;ZLjava/lang/String;Lcom/mojang/blaze3d/platform/MonitorManager;Lcom/mojang/renderpearl/api/device/GpuBackend;I)V"),
+            index = 1)
+    private DisplayData cubeutilityclient$windowedWhileHidden(DisplayData display) {
+        return FullscreenLater.windowedWhileHidden(display);
     }
 }

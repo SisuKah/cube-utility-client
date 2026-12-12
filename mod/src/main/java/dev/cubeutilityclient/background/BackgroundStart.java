@@ -54,7 +54,14 @@ public final class BackgroundStart implements ClientModInitializer {
 
     /** Right after the game window is made (render thread). */
     public static void windowMade(long handle) {
-        if (shown || handle == 0L) {
+        if (shown) {
+            if (LauncherLink.ENABLED) {
+                // PLAY came while the window was being made, so it's visible already.
+                Minecraft.getInstance().execute(FullscreenLater::enter);
+            }
+            return;
+        }
+        if (handle == 0L) {
             return;
         }
         window = handle;
@@ -96,6 +103,7 @@ public final class BackgroundStart implements ClientModInitializer {
         SDLHints.SDL_SetHint(SDLHints.SDL_HINT_FORCE_RAISEWINDOW, "1");
         SDLVideo.SDL_RaiseWindow(window);
         SDLHints.SDL_ResetHint(SDLHints.SDL_HINT_FORCE_RAISEWINDOW);
+        FullscreenLater.enter();
         LOGGER.info("Shown for PLAY");
     }
 

@@ -4,12 +4,10 @@ interface Props {
   playerName: string
   skinUrl?: string
   slim?: boolean
-  /** The small line under the name. */
-  note: string
 }
 
 /** The player's character in 3D, standing over a teal glow with a thin gold ring. */
-export function CharacterStage({ playerName, skinUrl, slim, note }: Props) {
+export function CharacterStage({ playerName, skinUrl, slim }: Props) {
   return (
     <section aria-label="Your character" className="flex min-w-0 max-w-[480px] flex-[1_1_360px] flex-col items-center gap-3.5">
       <div className="relative h-[500px] w-full">
@@ -25,10 +23,7 @@ export function CharacterStage({ playerName, skinUrl, slim, note }: Props) {
         />
         <Character3D skinUrl={skinUrl} slim={slim} label="Your character" />
       </div>
-      <div className="text-center">
-        <div className="text-lg font-semibold">{playerName}</div>
-        <div className="mt-1 text-[13px] text-text-3">{note}</div>
-      </div>
+      <div className="text-center text-lg font-semibold">{playerName}</div>
     </section>
   )
 }

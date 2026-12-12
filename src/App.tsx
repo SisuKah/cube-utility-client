@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { config } from './config'
 import { DevPanel } from './components/DevPanel'
 import { TopBar, type Tab } from './components/TopBar'
 import { UpdateToast } from './components/UpdateToast'
@@ -49,7 +48,6 @@ export function App() {
                   onRetryUpdate={retryUpdate}
                   target={settings.launchTarget}
                   onTarget={(target) => update('launchTarget', target)}
-                  modCount={modCount}
                   onOpenMods={() => setTab('mods')}
                 />
               )}
@@ -61,7 +59,6 @@ export function App() {
           </AnimatePresence>
         </div>
 
-        <footer className="shrink-0 px-8 pb-4 pt-2 text-center text-xs leading-[18px] text-text-3">{config.disclaimer}</footer>
         <AnimatePresence>
           {launcherUpdate.update && (
             <UpdateToast

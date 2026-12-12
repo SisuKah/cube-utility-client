@@ -5,6 +5,9 @@
 //! and the launcher tells it about PLAY on the game's standard input: `show`, or `join <address>`
 //! for CubeCraft.
 //!
+//! Players who play in full screen get one too: it waits in a hidden window of the usual size and
+//! goes full screen when PLAY shows it (mod/.../background/FullscreenLater).
+//!
 //! A waiting game is only shown if it's exactly what PLAY would start now. A pack update, a mod
 //! added or removed, other memory or another player stops it, and PLAY starts one the usual way;
 //! the launcher starts a new one in the background when it can. Closing the launcher stops it.
@@ -33,8 +36,12 @@ const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
 const NEEDS_FREE_GB: f64 = 4.0;
 /// Only a Cube Utility Client jar that can start hidden has this class.
 const MOD_MARKER: &[u8] = b"dev/cubeutilityclient/background/LauncherLink";
+/// Only a jar whose hidden game waits windowed and goes full screen on PLAY has this one.
+const FULLSCREEN_MARKER: &[u8] = b"dev/cubeutilityclient/background/FullscreenLater";
 /// The pack's mod id for it.
 const MOD_ID: &str = "cubeutilityclient";
+/// Cubes Without Borders, which decides full screen itself when it's installed.
+const CWB_ID: &str = "cubes-without-borders";
 
 #[cfg(windows)]
 pub(super) const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
@@ -61,8 +68,17 @@ pub struct Background {
     wake: Notify,
     /// Why the last check didn't start a game, so each reason is logged once.
     last_reason: Mutex<String>,
-    /// The installed Cube Utility Client jar (path and size), and whether it can start hidden.
-    mod_check: Mutex<Option<(PathBuf, u64, bool)>>,
+    /// The installed Cube Utility Client jar (path and size), and what it can do.
+    mod_check: Mutex<Option<(PathBuf, u64, ModAbilities)>>,
+}
+
+/// What the installed Cube Utility Client jar can do for a game started in the background.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ModAbilities {
+    /// It starts hidden and waits for PLAY.
+    hidden: bool,
+    /// Its hidden game waits windowed and goes full screen on PLAY.
+    fullscreen: bool,
 }
 
 /// What a waiting game was started for. PLAY only shows it for the same player and memory.
@@ -153,11 +169,15 @@ async fn start(app: &AppHandle) -> Result<(), String> {
     if lock(&background.failed_at).is_some_and(|at| at.elapsed() < RETRY_AFTER) {
         return Err("it didn't work a moment ago".into());
     }
-    if starts_fullscreen(&launcher) {
+    let abilities = background.mod_abilities(&launcher);
+    if !abilities.hidden {
+        return Err("the installed Cube Utility Client mod can't start hidden".into());
+    }
+    if !abilities.fullscreen && starts_fullscreen(&launcher) {
         return Err("Minecraft is set to full screen".into());
     }
-    if !background.mod_can_start_hidden(&launcher) {
-        return Err("the installed Cube Utility Client mod can't start hidden".into());
+    if cwb_fullscreen_from_the_start(&launcher) {
+        return Err("Cubes Without Borders goes full screen before the game has loaded".into());
     }
     match available_memory_gb() {
         // The same words each time, so the log says it once while memory stays short.
@@ -177,13 +197,14 @@ async fn start(app: &AppHandle) -> Result<(), String> {
         return Err("game files are missing".into());
     }
     let options = LaunchOptions { target: LaunchTarget::Title, memory_gb: settings.memory_gb, hide_while_playing: settings.hide_while_playing, background: true };
+    let clean_before = started_cleanly(&launcher);
     let game = super::spawn_game(app, &launcher, &plan, &account, &options).await.map_err(|error| error.to_string())?;
 
     let id = background.next_id.fetch_add(1, Ordering::SeqCst);
     let (claim, claims) = oneshot::channel();
     let (stop, stops) = oneshot::channel();
     *background.waiting.lock().await = Some(Waiting { id, key: Key::new(&account, settings.memory_gb), claim, stop });
-    tauri::async_runtime::spawn(wait_for_play(app.clone(), id, game, claims, stops));
+    tauri::async_runtime::spawn(wait_for_play(app.clone(), id, game, claims, stops, clean_before));
     Ok(())
 }
 
@@ -194,6 +215,7 @@ async fn wait_for_play(
     mut game: GameProcess,
     mut claims: oneshot::Receiver<oneshot::Sender<Handover>>,
     mut stops: oneshot::Receiver<oneshot::Sender<()>>,
+    clean_before: bool,
 ) {
     enum Event {
         Exited(std::io::Result<std::process::ExitStatus>),
@@ -221,6 +243,7 @@ async fn wait_for_play(
                 tracing::warn!("Fabric refused the mods in the background ({line}); PLAY starts the game the usual way");
                 failed(&app);
                 let _ = game.child.kill().await;
+                not_a_crash(&app, clean_before);
                 forget(&app, id).await;
                 return;
             }
@@ -236,16 +259,19 @@ async fn wait_for_play(
                     // PLAY stopped waiting for it, so nobody will ever see this game.
                     let mut game = unwanted.game;
                     let _ = game.child.kill().await;
+                    not_a_crash(&app, clean_before);
                 }
                 return;
             }
             Event::Claimed(None) | Event::Stopped(None) => {
                 let _ = game.child.kill().await;
+                not_a_crash(&app, clean_before);
                 forget(&app, id).await;
                 return;
             }
             Event::Stopped(Some(done)) => {
                 let _ = game.child.kill().await;
+                not_a_crash(&app, clean_before);
                 drop(game);
                 let _ = done.send(());
                 return;
@@ -345,10 +371,57 @@ fn bring_forward(game: &GameProcess) {
 #[cfg(not(windows))]
 fn bring_forward(_game: &GameProcess) {}
 
-/// A hidden game can't take over the screen, so players who play in full screen get the usual
-/// start.
+/// A hidden game can't take over the screen, so a full screen player's game waits in a window
+/// and goes full screen on PLAY, if the installed mod knows how.
 fn starts_fullscreen(launcher: &Launcher) -> bool {
     std::fs::read_to_string(launcher.paths.instance().join("options.txt")).is_ok_and(|text| Options::parse(&text).get("fullscreen") == Some("true"))
+}
+
+/// Cubes Without Borders (in the pack, on by default) puts the window in full screen itself. With
+/// its "delayed full screen" (the pack's setting) that happens once loading is done, after PLAY;
+/// without it the window would be full screen from the start, hidden or not.
+fn cwb_fullscreen_from_the_start(launcher: &Launcher) -> bool {
+    let Some(manifest) = launcher.installed_manifest() else { return false };
+    let Some(file) = manifest.files.iter().find(|file| file.id == CWB_ID) else { return false };
+    if !launcher.paths.instance().join(&file.path).exists() {
+        return false;
+    }
+    std::fs::read_to_string(launcher.paths.instance().join("config").join("cwb.json")).is_ok_and(|text| cwb_config_fullscreen_from_the_start(&text))
+}
+
+fn cwb_config_fullscreen_from_the_start(config: &str) -> bool {
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(config) else { return true };
+    let delayed = config.get("useDelayedFullscreen").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let mode = config.get("fullscreenMode").and_then(serde_json::Value::as_str).unwrap_or("OFF");
+    !delayed && mode != "OFF"
+}
+
+/// Whether the last game start got through loading (Minecraft's `startedCleanly`).
+fn started_cleanly(launcher: &Launcher) -> bool {
+    std::fs::read_to_string(launcher.paths.instance().join("options.txt")).map_or(true, |text| Options::parse(&text).get("startedCleanly") != Some("false"))
+}
+
+/// Minecraft marks a start unclean until it has loaded, and after an unclean start it turns full
+/// screen off and switches the graphics API, the way it recovers from a crash. The launcher
+/// stopping a game that waited in the background isn't a crash, so its mark goes again, unless
+/// the start before it was already unclean (that one's mark is Minecraft's to act on).
+fn not_a_crash(app: &AppHandle, clean_before: bool) {
+    if !clean_before {
+        return;
+    }
+    if let Err(error) = mark_clean(&app.state::<Launcher>().paths.instance().join("options.txt")) {
+        tracing::warn!("couldn't mark the stopped background game's start as clean ({error})");
+    }
+}
+
+fn mark_clean(options_file: &std::path::Path) -> std::io::Result<()> {
+    let Ok(text) = std::fs::read_to_string(options_file) else { return Ok(()) };
+    let mut options = Options::parse(&text);
+    if options.get("startedCleanly") != Some("false") {
+        return Ok(());
+    }
+    options.set("startedCleanly", "true");
+    crate::sync::write_atomic(options_file, options.to_text().as_bytes())
 }
 
 fn available_memory_gb() -> Option<f64> {
@@ -359,22 +432,28 @@ fn available_memory_gb() -> Option<f64> {
 
 impl Background {
     /// Without the mod's part, a game started "in the background" would open its window right
-    /// away, so only a jar that has it qualifies.
-    fn mod_can_start_hidden(&self, launcher: &Launcher) -> bool {
-        let Some(manifest) = launcher.installed_manifest() else { return false };
-        let Some(file) = manifest.files.iter().find(|file| file.id == MOD_ID) else { return false };
+    /// away, so only a jar that has it qualifies; full screen players need a jar whose game
+    /// waits in a window.
+    fn mod_abilities(&self, launcher: &Launcher) -> ModAbilities {
+        let Some(manifest) = launcher.installed_manifest() else { return ModAbilities::default() };
+        let Some(file) = manifest.files.iter().find(|file| file.id == MOD_ID) else { return ModAbilities::default() };
         let path = launcher.paths.instance().join(&file.path);
-        let Ok(size) = std::fs::metadata(&path).map(|meta| meta.len()) else { return false };
+        let Ok(size) = std::fs::metadata(&path).map(|meta| meta.len()) else { return ModAbilities::default() };
         let mut checked = lock(&self.mod_check);
         if let Some((known, known_size, answer)) = checked.as_ref() {
             if *known == path && *known_size == size {
                 return *answer;
             }
         }
-        let answer = std::fs::read(&path).is_ok_and(|bytes| contains(&bytes, MOD_MARKER));
+        let answer = std::fs::read(&path).map_or(ModAbilities::default(), |bytes| abilities(&bytes));
         *checked = Some((path, size, answer));
         answer
     }
+}
+
+fn abilities(jar: &[u8]) -> ModAbilities {
+    let hidden = contains(jar, MOD_MARKER);
+    ModAbilities { hidden, fullscreen: hidden && contains(jar, FULLSCREEN_MARKER) }
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -405,5 +484,40 @@ mod tests {
         jar.extend_from_slice(b"dev/cubeutilityclient/background/LauncherLink.class more");
         assert!(contains(&jar, MOD_MARKER));
         assert!(!contains(b"short", MOD_MARKER));
+    }
+
+    #[test]
+    fn cubes_without_borders_must_wait_until_the_game_has_loaded() {
+        let pack = r#"{"fullscreenMode": "BORDERLESS", "preferredFullscreenMode": "BORDERLESS", "useDelayedFullscreen": true}"#;
+        assert!(!cwb_config_fullscreen_from_the_start(pack));
+        assert!(cwb_config_fullscreen_from_the_start(r#"{"fullscreenMode": "NATIVE", "useDelayedFullscreen": false}"#));
+        assert!(!cwb_config_fullscreen_from_the_start(r#"{"fullscreenMode": "OFF", "useDelayedFullscreen": false}"#), "windowed anyway");
+        assert!(cwb_config_fullscreen_from_the_start("not json"), "unreadable: assume the worst");
+    }
+
+    #[test]
+    fn a_stopped_waiting_game_leaves_no_crash_mark() {
+        let dir = std::env::temp_dir().join(format!("cuc-clean-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("options.txt");
+        std::fs::write(&file, "version:4772\nstartedCleanly:false\nfullscreen:true\nlastServer:play.cubecraft.net:25565\n").unwrap();
+        mark_clean(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "version:4772\nstartedCleanly:true\nfullscreen:true\nlastServer:play.cubecraft.net:25565\n");
+        // Already clean, or no options yet: nothing to do.
+        mark_clean(&file).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        mark_clean(&dir.join("missing.txt")).unwrap();
+        assert!(!dir.join("missing.txt").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn full_screen_players_need_a_jar_whose_game_waits_in_a_window() {
+        let mut jar = b"PK\x03\x04 dev/cubeutilityclient/background/LauncherLink.class ".to_vec();
+        assert_eq!(abilities(&jar), ModAbilities { hidden: true, fullscreen: false });
+        jar.extend_from_slice(b"dev/cubeutilityclient/background/FullscreenLater.class");
+        assert_eq!(abilities(&jar), ModAbilities { hidden: true, fullscreen: true });
+        assert_eq!(abilities(b"dev/cubeutilityclient/background/FullscreenLater.class"), ModAbilities::default(), "never without the hidden start");
     }
 }
