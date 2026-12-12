@@ -101,6 +101,15 @@ public final class SignInScreen extends Screen {
         if (!this.login.focused && !this.password.focused && !this.code.focused) {
             (this.askingCode ? this.code : this.login.isEmpty() ? this.login : this.password).focus();
         }
+        this.updateTextInput();
+    }
+
+    /**
+     * Starts or stops the window's text input, as Minecraft's own text boxes do. Without it the game
+     * gets no typed characters at all (opening this screen from chat switched it off).
+     */
+    private void updateTextInput() {
+        this.minecraft.onTextInputFocusChange(this, this.focused() != null);
     }
 
     // ------------------------------------------------------------------ actions
@@ -152,9 +161,7 @@ public final class SignInScreen extends Screen {
                 this.password.set("");
                 this.code.set("");
                 this.message = needsCode.message();
-                this.login.focused = false;
-                this.password.focused = false;
-                this.code.focus();
+                this.focus(this.code);
                 this.rebuildWidgets();
             }
             case ReportSite.SignIn.Failed failed -> {
@@ -177,6 +184,7 @@ public final class SignInScreen extends Screen {
             field.focus();
         }
         this.setFocused(null);
+        this.updateTextInput();
     }
 
     private ReportField focused() {
