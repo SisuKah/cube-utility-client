@@ -171,3 +171,42 @@ export function transformPoint(m: Mat4, x: number, y: number, z: number): [numbe
     m[2] * x + m[6] * y + m[10] * z + m[14]
   ]
 }
+
+/**
+ * A perspective projection whose near-plane window is [left, right] × [bottom, top]: like
+ * `perspective`, but off-centre, so a canvas can reach past the stage without moving it.
+ */
+export function frustum(out: Mat4, left: number, right: number, bottom: number, top: number, near: number, far: number): Mat4 {
+  out.fill(0)
+  out[0] = (2 * near) / (right - left)
+  out[5] = (2 * near) / (top - bottom)
+  out[8] = (right + left) / (right - left)
+  out[9] = (top + bottom) / (top - bottom)
+  out[10] = (far + near) / (near - far)
+  out[11] = -1
+  out[14] = (2 * far * near) / (near - far)
+  return out
+}
+
+/** The same angle, in (-π, π]. */
+export function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a))
+}
+
+/** The shortest signed turn from angle a to angle b, in (-π, π]. */
+export function angleDelta(a: number, b: number): number {
+  let d = (b - a) % (Math.PI * 2)
+  if (d > Math.PI) d -= Math.PI * 2
+  if (d <= -Math.PI) d += Math.PI * 2
+  return d
+}
+
+/** Moves `current` toward `target` so that the gap shrinks by `rate` per second (frame-rate independent). */
+export function damp(current: number, target: number, rate: number, dt: number): number {
+  return target + (current - target) * Math.exp(-rate * dt)
+}
+
+/** Like damp, for angles: turns the short way round. */
+export function dampAngle(current: number, target: number, rate: number, dt: number): number {
+  return current + angleDelta(current, target) * (1 - Math.exp(-rate * dt))
+}

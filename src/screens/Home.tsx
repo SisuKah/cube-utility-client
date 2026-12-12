@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { ArrowRight, Check, Copy, RotateCw, Wrench } from 'lucide-react'
+import type { Mood } from '../character/director'
 import { config } from '../config'
 import { launcher as native } from '../native'
 import { CharacterStage } from '../components/CharacterStage'
 import { PlayButton, type ButtonOverride } from '../components/PlayButton'
 import { StripedProgress } from '../components/StripedProgress'
 import type { AccountView } from '../state/useAccount'
-import type { LaunchTarget, LauncherState } from '../state/useLauncher'
+import type { LaunchTarget, LauncherState, Phase } from '../state/useLauncher'
 
 interface Props {
   launcher: LauncherState
@@ -87,6 +88,24 @@ function ago(ms: number): string {
 
 const LINK_BUTTON = 'inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-gold-bright hover:text-[#f1d7a6]'
 
+/** What the character on the stage makes of the launcher's state. */
+function moodOf(phase: Phase): Mood {
+  switch (phase) {
+    case 'updating':
+    case 'installing':
+    case 'repairing':
+      return 'busy'
+    case 'launching':
+      return 'launching'
+    case 'playing':
+      return 'playing'
+    case 'error':
+      return 'error'
+    default:
+      return 'idle'
+  }
+}
+
 /** "Copy log": puts the end of the game log on the clipboard, for asking for help. */
 function useCopyLog() {
   const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -105,6 +124,8 @@ function useCopyLog() {
 export function Home({ launcher, account, onPlay, onRepair, onRetryUpdate, target, onTarget, onOpenMods }: Props) {
   const { phase, demo, pack } = launcher
   const copyLog = useCopyLog()
+  const [playButton, setPlayButton] = useState<HTMLButtonElement | null>(null)
+  const [playHovered, setPlayHovered] = useState(false)
   // Only when nothing else is going on: downloads and errors keep their own line.
   const gate = phase === 'idle' || phase === 'offline' || phase === 'needsInstall' ? signInGate(account) : null
   const game = `Minecraft ${pack.minecraft}`
@@ -208,7 +229,14 @@ export function Home({ launcher, account, onPlay, onRepair, onRetryUpdate, targe
     <div className="mx-auto flex w-full max-w-[1240px] flex-1 flex-wrap-reverse content-center items-center justify-center gap-x-14 gap-y-4 px-8 pb-6 pt-2">
       <section className="flex min-w-0 max-w-[540px] flex-[1_1_420px] flex-col items-start gap-6">
         <div className="flex w-full flex-col items-start gap-3.5">
-          <PlayButton phase={phase} percent={launcher.percent} onPlay={onPlay} override={gate?.button} />
+          <PlayButton
+            phase={phase}
+            percent={launcher.percent}
+            onPlay={onPlay}
+            override={gate?.button}
+            buttonRef={setPlayButton}
+            onHoverChange={setPlayHovered}
+          />
           <label className="flex items-center gap-2.5 text-sm text-text-2">
             Launch into
             <select
@@ -243,7 +271,14 @@ export function Home({ launcher, account, onPlay, onRepair, onRetryUpdate, targe
         )}
       </section>
 
-      <CharacterStage playerName={account.name} skinUrl={account.skin} slim={account.slim} />
+      <CharacterStage
+        playerName={account.name}
+        skinUrl={account.skin}
+        slim={account.slim}
+        mood={moodOf(phase)}
+        playButton={playButton}
+        playHovered={playHovered}
+      />
     </div>
   )
 }

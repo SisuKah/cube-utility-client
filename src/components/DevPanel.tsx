@@ -15,6 +15,15 @@ interface Props {
 
 const BUTTON = 'cursor-pointer rounded-md px-2 py-1 text-text-2 hover:bg-surface-3 hover:text-text'
 
+/** The character's behaviours, to check them without waiting for them to come up. */
+const ACTS: { id: string; label: string }[] = [
+  { id: 'walk', label: 'Walk' },
+  { id: 'float', label: 'Float' },
+  { id: 'sit', label: 'Sit' },
+  { id: 'mood:error', label: 'Error' },
+  { id: 'mood:auto', label: 'Real state' }
+]
+
 /** Browser preview only: a small "Dev" button that switches the pretend launcher between its states. */
 export function DevPanel({ onPreview, onPreviewLauncherUpdate }: Props) {
   const [open, setOpen] = useState(false)
@@ -43,6 +52,11 @@ export function DevPanel({ onPreview, onPreviewLauncherUpdate }: Props) {
           <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('cuc:emote'))} className={BUTTON}>
             Next emote
           </button>
+          {ACTS.map((a) => (
+            <button key={a.id} type="button" onClick={() => window.dispatchEvent(new CustomEvent('cuc:act', { detail: a.id }))} className={BUTTON}>
+              {a.label}
+            </button>
+          ))}
         </>
       )}
     </div>

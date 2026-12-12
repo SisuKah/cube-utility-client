@@ -1,6 +1,7 @@
 import { mat4, normalMatrix, rotateY, scale, translate, type Mat4 } from './math'
 import { buildPlayer, createMatrices, FLOATS_PER_VERTEX, poseMatrices, type PartMatrices, type PlayerGeometry } from './model'
 import type { Pose } from './pose'
+import { link, StageRenderer, type StageState } from './stage'
 
 const PLAYER_VERTEX = `
 attribute vec3 aPosition;
@@ -18,11 +19,14 @@ void main() {
 }`
 
 // A warm key light from the upper left and a teal fill from the right, like the stage behind it.
+// uTint turns the character into a teal hologram (beaming in), uAlpha fades it.
 const PLAYER_FRAGMENT = `
 precision mediump float;
 uniform sampler2D uSkin;
 uniform vec3 uKey;
 uniform vec3 uFill;
+uniform float uAlpha;
+uniform float uTint;
 varying vec2 vUv;
 varying vec3 vNormal;
 void main() {
@@ -33,7 +37,11 @@ void main() {
   float key = max(dot(n, uKey), 0.0);
   float fill = max(dot(n, uFill), 0.0);
   vec3 light = vec3(0.52) + vec3(1.0, 0.96, 0.88) * (0.56 * key) + vec3(0.55, 0.9, 0.86) * (0.3 * fill);
-  gl_FragColor = vec4(color.rgb * light * color.a, color.a);
+  vec3 lit = color.rgb * light;
+  float glow = dot(lit, vec3(0.3, 0.55, 0.15));
+  lit = mix(lit, vec3(0.35, 0.95, 0.88) * (0.45 + glow), uTint);
+  float a = color.a * uAlpha;
+  gl_FragColor = vec4(lit * a, a);
 }`
 
 const SHADOW_VERTEX = `
@@ -63,34 +71,6 @@ function normalize(v: readonly [number, number, number]): Float32Array {
 const KEY_LIGHT = normalize([-0.5, 0.8, 0.65])
 const FILL_LIGHT = normalize([0.85, 0.2, 0.45])
 
-function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type)
-  if (!shader) throw new Error('Could not create a shader')
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-    throw new Error(`Shader didn't compile: ${gl.getShaderInfoLog(shader)}`)
-  }
-  return shader
-}
-
-function link(gl: WebGLRenderingContext, vertex: string, fragment: string, attributes: string[]): WebGLProgram {
-  const program = gl.createProgram()
-  if (!program) throw new Error('Could not create a shader program')
-  const vs = compile(gl, gl.VERTEX_SHADER, vertex)
-  const fs = compile(gl, gl.FRAGMENT_SHADER, fragment)
-  gl.attachShader(program, vs)
-  gl.attachShader(program, fs)
-  attributes.forEach((name, i) => gl.bindAttribLocation(program, i, name))
-  gl.linkProgram(program)
-  gl.deleteShader(vs)
-  gl.deleteShader(fs)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-    throw new Error(`Shader program didn't link: ${gl.getProgramInfoLog(program)}`)
-  }
-  return program
-}
-
 function locate(gl: WebGLRenderingContext, player: WebGLProgram, shadow: WebGLProgram) {
   return {
     viewProjection: gl.getUniformLocation(player, 'uViewProjection'),
@@ -99,6 +79,8 @@ function locate(gl: WebGLRenderingContext, player: WebGLProgram, shadow: WebGLPr
     skin: gl.getUniformLocation(player, 'uSkin'),
     key: gl.getUniformLocation(player, 'uKey'),
     fill: gl.getUniformLocation(player, 'uFill'),
+    alpha: gl.getUniformLocation(player, 'uAlpha'),
+    tint: gl.getUniformLocation(player, 'uTint'),
     shadowViewProjection: gl.getUniformLocation(shadow, 'uViewProjection'),
     shadowModel: gl.getUniformLocation(shadow, 'uModel'),
     shadowStrength: gl.getUniformLocation(shadow, 'uStrength')
@@ -111,13 +93,26 @@ interface Mesh {
   indices: WebGLBuffer | null
 }
 
-/** Draws the player model and its floor shadow with WebGL. */
+/** How the character itself is drawn this frame. */
+export interface CharacterLook {
+  /** Not drawn at all (it flew off). */
+  hidden: boolean
+  /** 0–1: fades the character. */
+  alpha: number
+  /** 0–1: a teal hologram instead of its skin. */
+  tint: number
+  /** 0–1: how far the pickaxe has appeared in its hand. */
+  tool: number
+}
+
+/** Draws the stage (platform, blocks), the player model and its floor shadow with WebGL. */
 export class CharacterRenderer {
   private readonly playerProgram: WebGLProgram
   private readonly shadowProgram: WebGLProgram
   private readonly u: ReturnType<typeof locate>
   private readonly shadowCorners: WebGLBuffer | null
   private readonly meshes: { classic?: Mesh; slim?: Mesh } = {}
+  private readonly stage: StageRenderer
   private texture: WebGLTexture | null = null
   private readonly normal = new Float32Array(9)
   private readonly shadowModel = mat4()
@@ -131,6 +126,7 @@ export class CharacterRenderer {
     this.shadowCorners = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowCorners)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+    this.stage = new StageRenderer(gl, KEY_LIGHT, FILL_LIGHT)
   }
 
   /** The skin, already converted to Minecraft's 64×64 layout. */
@@ -145,6 +141,11 @@ export class CharacterRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  }
+
+  /** The model's parts, for hit tests and effects. */
+  geometry(slim: boolean): PlayerGeometry {
+    return this.mesh(slim).geometry
   }
 
   private mesh(slim: boolean): Mesh {
@@ -164,41 +165,49 @@ export class CharacterRenderer {
     return mesh
   }
 
-  render(pose: Pose, slim: boolean, viewProjection: Mat4, width: number, height: number): void {
+  render(pose: Pose, slim: boolean, viewProjection: Mat4, width: number, height: number, stage: StageState, look: CharacterLook): void {
     const gl = this.gl
     gl.viewport(0, 0, width, height)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    if (!this.texture) return
+    this.stage.drawPlatform(viewProjection, stage)
     const mesh = this.mesh(slim)
     const m = poseMatrices(pose, mesh.geometry.parts, this.matrices)
+    const drawn = Boolean(this.texture) && !look.hidden && look.alpha > 0.01
 
-    // The floor shadow: smaller and fainter the higher the character jumps.
-    const lift = Math.max(0, pose.root.y)
-    const near = Math.max(0, 1 - lift / 20)
-    const s = this.shadowModel
-    s.fill(0)
-    s[0] = s[5] = s[10] = s[15] = 1
-    translate(s, pose.root.x, 0.02, pose.root.z)
-    rotateY(s, pose.root.ry)
-    scale(s, 12 * (0.7 + 0.3 * near), 1, 7 * (0.7 + 0.3 * near))
-    gl.useProgram(this.shadowProgram)
-    gl.disable(gl.DEPTH_TEST)
-    gl.depthMask(false)
-    gl.disable(gl.CULL_FACE)
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    gl.uniformMatrix4fv(this.u.shadowViewProjection, false, viewProjection)
-    gl.uniformMatrix4fv(this.u.shadowModel, false, s)
-    gl.uniform1f(this.u.shadowStrength, 0.8 * (0.35 + 0.65 * near))
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowCorners)
-    gl.enableVertexAttribArray(0)
-    gl.disableVertexAttribArray(1)
-    gl.disableVertexAttribArray(2)
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (drawn) {
+      // The floor shadow: smaller and fainter the higher the character is.
+      const lift = Math.max(0, pose.root.y)
+      const near = Math.max(0, 1 - lift / 20)
+      const s = this.shadowModel
+      s.fill(0)
+      s[0] = s[5] = s[10] = s[15] = 1
+      translate(s, pose.root.x, 0.02, pose.root.z)
+      rotateY(s, pose.root.ry)
+      scale(s, 12 * (0.7 + 0.3 * near), 1, 7 * (0.7 + 0.3 * near))
+      gl.useProgram(this.shadowProgram)
+      gl.disable(gl.DEPTH_TEST)
+      gl.depthMask(false)
+      gl.disable(gl.CULL_FACE)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.uniformMatrix4fv(this.u.shadowViewProjection, false, viewProjection)
+      gl.uniformMatrix4fv(this.u.shadowModel, false, s)
+      gl.uniform1f(this.u.shadowStrength, 0.8 * (0.35 + 0.65 * near) * look.alpha * Math.max(0, 1 - lift / 40))
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowCorners)
+      gl.enableVertexAttribArray(0)
+      gl.disableVertexAttribArray(1)
+      gl.disableVertexAttribArray(2)
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+
+    this.stage.drawBlocks(viewProjection, stage)
+    if (!drawn) return
 
     // The character: the opaque inner layer, then the outer layer with its see-through pixels.
+    // While it fades, the inner layer blends too.
+    const fading = look.alpha < 0.999
     gl.useProgram(this.playerProgram)
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(gl.LEQUAL)
@@ -206,6 +215,8 @@ export class CharacterRenderer {
     gl.uniformMatrix4fv(this.u.viewProjection, false, viewProjection)
     gl.uniform3fv(this.u.key, KEY_LIGHT)
     gl.uniform3fv(this.u.fill, FILL_LIGHT)
+    gl.uniform1f(this.u.alpha, look.alpha)
+    gl.uniform1f(this.u.tint, look.tint)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
     gl.uniform1i(this.u.skin, 0)
@@ -218,6 +229,7 @@ export class CharacterRenderer {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0)
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12)
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     let outer: boolean | null = null
     for (const item of mesh.geometry.items) {
       if (item.outer !== outer) {
@@ -228,7 +240,8 @@ export class CharacterRenderer {
         } else {
           gl.enable(gl.CULL_FACE)
           gl.cullFace(gl.BACK)
-          gl.disable(gl.BLEND)
+          if (fading) gl.enable(gl.BLEND)
+          else gl.disable(gl.BLEND)
         }
       }
       const model = m[item.part]
@@ -236,6 +249,7 @@ export class CharacterRenderer {
       gl.uniformMatrix3fv(this.u.normal, false, normalMatrix(this.normal, model))
       gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_SHORT, item.first * 2)
     }
+    if (look.tool > 0.01 && !fading) this.stage.drawTool(viewProjection, m.rightArm, slim, look.tool)
   }
 
   dispose(): void {
@@ -245,6 +259,7 @@ export class CharacterRenderer {
       gl.deleteBuffer(mesh.vertices)
       gl.deleteBuffer(mesh.indices)
     }
+    this.stage.dispose()
     gl.deleteBuffer(this.shadowCorners)
     gl.deleteTexture(this.texture)
     gl.deleteProgram(this.playerProgram)
