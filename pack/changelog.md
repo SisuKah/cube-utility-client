@@ -3,8 +3,9 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
-## Launcher 1.3.1: your character has a life of his own
+## Cube Utility 1.10.1 and Launcher 1.3.1: walk while your stats update, and a character with a life of his own
 
+- When Cube Utility reads your stats from your Profile in the background (about every 6 hours, in a lobby), you can keep walking now. For those few seconds only items, the hotbar and chat wait; Esc still stops it.
 - Your character doesn't just stand on his platform any more. Now and then he hops off and goes exploring around the launcher: he sits on PLAY, swings from the tabs, kicks his own name, leans on the line under Launch into, scribbles, and flies home on his jetpack. Don't worry, PLAY and everything else keep working while he's out there.
 - He has his own days, by your clock: stretching in the morning, building in the day, sitting on the edge in the evening, stargazing at night. Over your launches he builds a little hut and a telescope, plants a sapling that grows, and might get a pet.
 - Once in a while he leaves a mark that stays. And very rarely he's had enough and breaks out of the launcher. If you find a note on an empty platform, he'll be back. Probably. (Settings has "Start his story over".)
