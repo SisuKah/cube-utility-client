@@ -89,6 +89,13 @@ public enum LineIcon {
             return Math.min(star, Math.abs(circle(x, y, 50, 13, 4f)));
         }
     },
+    /** Your stats: three bars, short to tall, like a chart. */
+    STATS {
+        @Override
+        float distance(float x, float y) {
+            return Math.min(segment(x, y, 18, 48, 18, 37), Math.min(segment(x, y, 32, 48, 32, 26), segment(x, y, 46, 48, 46, 15)));
+        }
+    },
     /** Quit: the power symbol, a ring open at the top with a bar through the gap. */
     QUIT {
         @Override

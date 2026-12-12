@@ -3,6 +3,12 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.5-beta.1 and Cube Utility 1.10.0: your own stats tab
+
+- New: **Your stats**, at the top of the Mods page (Right Shift). It has your CubeCraft level, points and achievements and every game's numbers, with a button for each game and one for the old games. Only you can see it.
+- Your stats now keep themselves up to date: about every 6 hours, while you stand in a lobby, Cube Utility reads them from your Profile in the background. You stand still for those few seconds, and Esc stops it. To switch it off: Mods, Cube Utility, Public Stats, "Update my stats automatically".
+- The leaderboard website is now one question in chat: "Do you want to join the leaderboard website?" **Yes** also shows your stats there, for anyone to see. **No** keeps them just for you, and you won't be asked again. Changed your mind? Type /cu leaderboard join, or use Join at the top of Your stats.
+
 ## Cube Utility Client 1.2.4-beta.1+mc26.3: /sitereport
 
 - /sitereport reports a player on CubeCraft's report site from the game: Tab picks the player and the offence, F2 screenshots get a [Report] button, and /sitereport login signs in once.

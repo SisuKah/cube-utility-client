@@ -722,8 +722,8 @@ async fn install(app: &AppHandle, plan: &GamePlan, missing: Vec<Download>) -> Re
 /// pack update brought get the pack's binding once, and so do the settings the pack decides, in
 /// options.txt and in mods' config files (no lower frame rate while idle), and CubeCraft's
 /// resource pack. The servers in the player's other installs join the server list, and the
-/// screenshots folder is the Minecraft Launcher's, with the other installs' screenshots copied
-/// in. A problem here never stops the game from starting.
+/// screenshots and resource packs folders are the Minecraft Launcher's, with what the other
+/// installs have in theirs copied in. A problem here never stops the game from starting.
 async fn prepare_options(app: &AppHandle, launcher: &Launcher) {
     let paths = launcher.paths.clone();
     let server_packs = launcher.installed_manifest().map(|m| m.server_packs.clone()).unwrap_or_default();
@@ -742,11 +742,12 @@ async fn prepare_options(app: &AppHandle, launcher: &Launcher) {
         let settings = [game::options::give_pack_settings(&paths), game::mod_configs::give_pack_settings(&paths)];
         let servers = game::servers::bring_over(&paths, &other_servers);
         let minecraft = appdata.map(|appdata| appdata.join(".minecraft"));
-        let screenshots = game::screenshots::share(&paths, minecraft.as_deref(), &game_dirs);
-        (prepared, keys, settings, game::server_packs::switch_on(&paths, &server_packs), servers, screenshots)
+        let shared = [game::shared_folders::SCREENSHOTS, game::shared_folders::RESOURCE_PACKS]
+            .map(|folder| (folder.name, game::shared_folders::share(&paths, folder, minecraft.as_deref(), &game_dirs)));
+        (prepared, keys, settings, game::server_packs::switch_on(&paths, &server_packs), servers, shared)
     })
     .await;
-    let Ok((prepared, keys, settings, packs, servers, screenshots)) = prepared else {
+    let Ok((prepared, keys, settings, packs, servers, shared_folders)) = prepared else {
         tracing::warn!("couldn't prepare options.txt");
         return;
     };
@@ -755,16 +756,18 @@ async fn prepare_options(app: &AppHandle, launcher: &Launcher) {
         Ok(_) => {}
         Err(error) => tracing::warn!("couldn't add the servers from the player's other Minecraft installs ({error})"),
     }
-    match screenshots {
-        Ok(shared) => {
-            if let Some(folder) = &shared.linked {
-                tracing::info!("the screenshots folder is now {} ({} of the client's own moved there)", folder.display(), shared.moved);
+    for (name, result) in shared_folders {
+        match result {
+            Ok(shared) => {
+                if let Some(folder) = &shared.linked {
+                    tracing::info!("the {name} folder is now {} ({} of the client's own moved there)", folder.display(), shared.moved);
+                }
+                if shared.copied > 0 {
+                    tracing::info!("copied {} from {name} in the player's other Minecraft installs", shared.copied);
+                }
             }
-            if shared.copied > 0 {
-                tracing::info!("copied {} screenshot(s) from the player's other Minecraft installs", shared.copied);
-            }
+            Err(error) => tracing::warn!("couldn't share the {name} folder ({error})"),
         }
-        Err(error) => tracing::warn!("couldn't share the screenshots folder ({error})"),
     }
     match packs {
         Ok(packs) if !packs.is_empty() => tracing::info!("switched on {} so the game starts with it", packs.join(", ")),
