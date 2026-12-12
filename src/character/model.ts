@@ -180,10 +180,12 @@ export function poseMatrices(pose: Pose, parts: PartDef[], out: PartMatrices): P
   return out
 }
 
-/** A point on a part, for placing effects: above the head, or at a hand. */
-export function anchorPoint(anchor: 'head' | 'rightHand' | 'leftHand', slim: boolean): { part: PartName; at: Vec3 } {
+/** A point on a part, for placing effects: above the head, at a hand, or under the feet. */
+export function anchorPoint(anchor: 'head' | 'rightHand' | 'leftHand' | 'feet', slim: boolean): { part: PartName; at: Vec3 } {
   const armCenter = slim ? 0.5 : 0
   switch (anchor) {
+    case 'feet':
+      return { part: 'root', at: [0, 0, 0] }
     case 'head':
       return { part: 'head', at: [0, 11, 0] }
     case 'rightHand':

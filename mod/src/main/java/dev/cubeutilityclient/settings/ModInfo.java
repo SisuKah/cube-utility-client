@@ -111,9 +111,11 @@ final class ModInfo {
                 "Skips drawing mobs, players and chests that are hidden behind blocks.", "culling entities mobs hidden fps", null);
         add("moreculling", ModEntry.Group.VIDEO, null, "Skips hidden leaves and signs",
                 "Skips drawing leaves, signs, item frames and block faces you can't see.", "culling leaves signs item frames blocks fps", null);
-        add("dynamic_fps", ModEntry.Group.VIDEO, null, "Saves power in the background",
-                "Lowers the frame rate while Minecraft is in the background, or while you're away.", "background frame rate fps power battery idle unfocused",
-                null);
+        add("dynamic_fps", ModEntry.Group.VIDEO, null, "Background settings, limits off",
+                "Can lower the frame rate in the background or while you're away. In this client those limits are off.",
+                "background frame rate fps power battery idle unfocused", null,
+                "Its Idle Timeout is Disabled and there's no limit behind other windows, so Minecraft never drops to a low frame rate while you're away or "
+                        + "tabbed out.");
         add("badoptimizations", ModEntry.Group.VIDEO, null, "Speed-ups besides drawing",
                 "Optimizations for things other than drawing, like lighting and the sky's colour.", "optimizations lighting sky", null);
         add("immediatelyfast", ModEntry.Group.VIDEO, null, "Faster text and HUD drawing", "Draws text, HUDs, signs and maps much faster.",
@@ -131,8 +133,10 @@ final class ModInfo {
 
         // Extras.
         add("cubeutilityclient", ModEntry.Group.EXTRAS, null, "This menu and the client's look",
-                "The client itself: this menu, the space title screen, the menus' style and the dark window.", "client menu key title screen look", null,
-                "This menu, the space title screen, the client's style in every Minecraft menu, and the dark game window with the client's name and icon.");
+                "The client itself: this menu, the HUD editor, the space title screen, the menus' style and the dark window.",
+                "client menu key title screen look hud editor", null,
+                "This menu, the space title screen, the client's style in every Minecraft menu, and the dark game window with the client's name and icon.",
+                "The HUD editor, at the top of this list: move, resize or hide anything on your HUD, whichever mod draws it.");
         add("cwb", ModEntry.Group.EXTRAS, "Cubes Without Borders", "Borderless fullscreen",
                 "Borderless fullscreen that's quick to switch in and out of.", "fullscreen borderless window", null);
         add("noxesium", ModEntry.Group.EXTRAS, null, "Server extras and HUD sizes",

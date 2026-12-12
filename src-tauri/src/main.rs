@@ -8,6 +8,7 @@ mod game;
 mod game_api;
 mod launcher;
 mod logs;
+mod mod_facts;
 mod modrinth;
 mod mods;
 mod net;
@@ -77,6 +78,9 @@ fn main() {
             modrinth::modrinth_install,
             modrinth::modrinth_remove,
             modrinth::open_modrinth_page,
+            modrinth::modrinth_project,
+            mod_facts::mod_details,
+            mod_facts::open_link,
             settings::get_settings,
             settings::update_settings,
             update::update_ready,

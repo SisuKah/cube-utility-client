@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cuc_manifest::{Group, Manifest};
+use cuc_manifest::{Group, Manifest, ManifestFile};
 use serde::Serialize;
 
 use crate::modrinth::InstalledMod;
@@ -20,8 +20,8 @@ pub struct ModsView {
     /// "Get more · in the game": quality-of-life mods the pack always installs, asleep, which
     /// players switch on inside Minecraft (Right Shift, Get more) with no restart.
     pub in_game: Vec<ModCard>,
-    /// "Performance and libraries": always installed.
-    pub always: Vec<String>,
+    /// "Performance" and "Libraries": always installed, performance mods first.
+    pub always: Vec<ModCard>,
     /// Mods the player installed from Modrinth, and the libraries that came with them.
     pub modrinth: Vec<ModrinthCard>,
     /// "Your extra mods": jars the player added to the mods folder by hand.
@@ -40,6 +40,12 @@ pub struct ModCard {
     pub description: Option<String>,
     /// The version before the latest update changed it.
     pub updated_from: Option<String>,
+    /// What it's in the pack for: own, performance, library or qol.
+    pub group: Group,
+    /// Its Modrinth project, for mods the pack takes from Modrinth.
+    pub project_id: Option<String>,
+    /// The jar's size in bytes.
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -52,6 +58,10 @@ pub struct ExtraCard {
     pub enabled: bool,
     /// Libraries that come with it while it's on.
     pub needs: Vec<String>,
+    /// Its Modrinth project, for mods the pack takes from Modrinth.
+    pub project_id: Option<String>,
+    /// The jar's size in bytes.
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,16 +100,20 @@ pub fn build(
         .collect();
     let Some(manifest) = manifest else { return ModsView { modrinth, player_jars, disabled_jars, allow_extra_mods: true, ..Default::default() } };
     let mut view = ModsView { installed: true, allow_extra_mods: manifest.allow_extra_mods, modrinth, player_jars, disabled_jars, ..Default::default() };
+    let card = |file: &ManifestFile| ModCard {
+        id: file.id.clone(),
+        name: file.name.clone(),
+        version: display_version(&file.version),
+        description: file.description.clone(),
+        updated_from: updated_from.get(&file.id).map(|old| display_version(old)),
+        group: file.group,
+        project_id: file.modrinth.as_ref().map(|m| m.project_id.clone()),
+        size: file.size,
+    };
     for file in &manifest.files {
         let version = display_version(&file.version);
         if file.group == Group::Own {
-            view.own.push(ModCard {
-                id: file.id.clone(),
-                name: file.name.clone(),
-                version,
-                description: file.description.clone(),
-                updated_from: updated_from.get(&file.id).map(|old| display_version(old)),
-            });
+            view.own.push(card(file));
         } else if is_switchable(file) {
             let needs = manifest.files.iter().filter(|lib| lib.required_by.contains(&file.id)).map(|lib| lib.name.clone()).collect();
             view.extras.push(ExtraCard {
@@ -109,22 +123,17 @@ pub fn build(
                 description: file.description.clone(),
                 enabled: choices.get(&file.id).copied().unwrap_or(file.default_enabled),
                 needs,
+                project_id: file.modrinth.as_ref().map(|m| m.project_id.clone()),
+                size: file.size,
             });
         } else if file.required && file.group == Group::Qol {
-            view.in_game.push(ModCard {
-                id: file.id.clone(),
-                name: file.name.clone(),
-                version,
-                description: file.description.clone(),
-                updated_from: updated_from.get(&file.id).map(|old| display_version(old)),
-            });
+            view.in_game.push(card(file));
         } else if file.required {
-            view.always.push(file.name.clone());
+            view.always.push(card(file));
         }
     }
     // Performance mods first, then libraries, each by name.
-    let group_of = |name: &String| manifest.files.iter().find(|f| &f.name == name).map(|f| f.group == Group::Library);
-    view.always.sort_by(|a, b| group_of(a).cmp(&group_of(b)).then(a.to_lowercase().cmp(&b.to_lowercase())));
+    view.always.sort_by(|a, b| (a.group == Group::Library).cmp(&(b.group == Group::Library)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     view
 }
 
@@ -154,7 +163,7 @@ pub fn display_version(version: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cuc_manifest::{Loader, ManifestFile, SCHEMA};
+    use cuc_manifest::{Loader, ModrinthRef, SCHEMA};
 
     fn file(id: &str, group: Group, required: bool, default_enabled: bool, required_by: &[&str], version: &str) -> ManifestFile {
         ManifestFile {
@@ -170,7 +179,7 @@ mod tests {
             required,
             default_enabled,
             required_by: required_by.iter().map(|s| s.to_string()).collect(),
-            modrinth: None,
+            modrinth: (group != Group::Own).then(|| ModrinthRef { project_id: format!("{id}-project"), version_id: "v".into() }),
         }
     }
 
@@ -213,7 +222,10 @@ mod tests {
         assert_eq!(view.own[0].updated_from.as_deref(), Some("1.5.3"));
         let extras: Vec<(&str, bool, &[String])> = view.extras.iter().map(|e| (e.id.as_str(), e.enabled, e.needs.as_slice())).collect();
         assert_eq!(extras, [("zoomify", true, &["YACL".to_string()][..]), ("freelook", true, &[][..])]);
-        assert_eq!(view.always, ["SODIUM", "FABRIC-API"], "performance first, then libraries; tied libraries listed under their mod");
+        let always: Vec<(&str, Group)> = view.always.iter().map(|m| (m.name.as_str(), m.group)).collect();
+        assert_eq!(always, [("SODIUM", Group::Performance), ("FABRIC-API", Group::Library)], "performance first, then libraries; tied libraries listed under their mod");
+        assert_eq!(view.always[0].project_id.as_deref(), Some("sodium-project"));
+        assert_eq!((view.extras[0].size, view.extras[0].project_id.as_deref()), (1, Some("zoomify-project")));
         let in_game: Vec<(&str, &str)> = view.in_game.iter().map(|m| (m.id.as_str(), m.version.as_str())).collect();
         assert_eq!(in_game, [("fpsdisplay", "5.2.0")], "required quality-of-life mods are switched on in the game");
         assert_eq!(view.player_jars, ["mods/mine.jar"]);

@@ -4,11 +4,18 @@ import { resetPose, type Pose } from './pose'
 export interface Cue {
   /** Seconds into the emote. */
   at: number
-  /** Floating text, a heart blown at you, or a knock on the glass. */
-  kind: 'text' | 'heart' | 'knock'
+  /**
+   * Floating text, a heart blown at you, a knock on the glass; sparks and smoke from a jetpack,
+   * a shock ring or dust where it lands, a beam of light, bits of a block being mined (a burst
+   * when it breaks).
+   */
+  kind: 'text' | 'heart' | 'knock' | 'spark' | 'puff' | 'ring' | 'dust' | 'beam' | 'bits' | 'burst'
   text?: string
-  from: 'head' | 'rightHand' | 'leftHand'
+  from: CueAnchor
 }
+
+/** Where a cue comes from: a part of the character, its feet, or the block it's mining. */
+export type CueAnchor = 'head' | 'rightHand' | 'leftHand' | 'feet' | 'block'
 
 export interface Emote {
   id: string
@@ -20,27 +27,27 @@ export interface Emote {
   cues?: readonly Cue[]
 }
 
-const TAU = Math.PI * 2
+export const TAU = Math.PI * 2
 
-const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
-const smooth = (x: number) => {
+export const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
+export const smooth = (x: number) => {
   const c = clamp01(x)
   return c * c * (3 - 2 * c)
 }
-const lerp = (a: number, b: number, k: number) => a + (b - a) * k
+export const lerp = (a: number, b: number, k: number) => a + (b - a) * k
 /** 0 before a, 1 after b. */
-const ramp = (t: number, a: number, b: number) => smooth((t - a) / (b - a))
+export const ramp = (t: number, a: number, b: number) => smooth((t - a) / (b - a))
 /** Rises over [a, b], holds, falls over [c, d]. */
-const env = (t: number, a: number, b: number, c: number, d: number) => ramp(t, a, b) * (1 - ramp(t, c, d))
+export const env = (t: number, a: number, b: number, c: number, d: number) => ramp(t, a, b) * (1 - ramp(t, c, d))
 /** Like ramp, but overshoots a little before settling: for snappy moves. */
-const snap = (t: number, a: number, b: number) => {
+export const snap = (t: number, a: number, b: number) => {
   const x = clamp01((t - a) / (b - a)) - 1
   return 1 + 2.70158 * x * x * x + 1.70158 * x * x
 }
 /** A sine wave at `hz`. */
-const wave = (t: number, hz: number) => Math.sin(t * hz * TAU)
+export const wave = (t: number, hz: number) => Math.sin(t * hz * TAU)
 /** 0 → 1 → 0 between a and b. */
-const bump = (t: number, a: number, b: number) => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI))
+export const bump = (t: number, a: number, b: number) => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI))
 
 /** Standing slightly turned toward the left of the window, head a little toward you. */
 export const BASE_YAW = -0.42
@@ -50,9 +57,9 @@ const HEAD_TURN = 0.16
  * Standing still, with Minecraft's own idle arm sway (the same numbers as
  * AnimationUtils.bobArms, in seconds instead of ticks).
  */
-export function stance(time: number, p: Pose): void {
+export function stance(time: number, p: Pose, yaw = BASE_YAW): void {
   resetPose(p)
-  p.root.ry = BASE_YAW
+  p.root.ry = yaw
   p.head.ry = HEAD_TURN
   const out = Math.cos(time * 1.8) * 0.05 + 0.05
   const swing = Math.sin(time * 1.34) * 0.05
@@ -63,13 +70,13 @@ export function stance(time: number, p: Pose): void {
 }
 
 /** Turns body and head toward you: k = 1 looks straight at you. */
-function face(p: Pose, k: number): void {
+export function face(p: Pose, k: number): void {
   p.root.ry *= 1 - k
   p.head.ry *= 1 - k
 }
 
 /** Turns just the head toward you, whichever way the body faces. */
-function look(p: Pose, k: number): void {
+export function look(p: Pose, k: number): void {
   p.head.ry = lerp(p.head.ry, -p.root.ry - p.torso.ry, k)
 }
 
@@ -236,7 +243,7 @@ export const EMOTES: readonly Emote[] = [
     pose(t, p) {
       // The body stays put; the head looks at you, then turns all the way around.
       const look = env(t, 0, 0.3, 2.55, 2.95)
-      p.head.ry = lerp(p.head.ry, -BASE_YAW, look) + TAU * smooth((t - 0.55) / 1.7)
+      p.head.ry = lerp(p.head.ry, -p.root.ry, look) + TAU * smooth((t - 0.55) / 1.7)
       p.head.rz += 0.12 * bump(t, 2.25, 2.75)
     }
   },

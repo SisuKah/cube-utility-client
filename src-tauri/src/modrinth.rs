@@ -7,9 +7,10 @@
 //! come from Modrinth's CDN with the SHA-512 its API lists, through `net`'s host allow-list, like
 //! every other download.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use cuc_manifest::{Manifest, ManifestFile};
 use reqwest::{StatusCode, Url};
@@ -32,6 +33,11 @@ const MAX_PROJECTS: usize = 12;
 const STORE_FILE: &str = "modrinth-mods.json";
 /// Icons shown in the launcher only come from here (the window's content policy allows it).
 const ICON_ORIGIN: &str = "https://cdn.modrinth.com/";
+/// A mod's details stay this long before Modrinth is asked again.
+const DETAILS_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_BODY_CHARS: usize = 60_000;
+const MAX_GALLERY: usize = 12;
+const MAX_TEAM: usize = 6;
 
 /// Installs and removals take turns, so the list in state/ never loses an entry.
 static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -74,6 +80,80 @@ pub enum Status {
     InPack,
 }
 
+/// Everything the details view shows about a mod on Modrinth.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDetails {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    /// The project page's text, in Markdown (which may hold some HTML).
+    pub body: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub followers: u64,
+    pub categories: Vec<String>,
+    /// "required", "optional" or "unsupported": on the player's game, and on servers.
+    pub client_side: String,
+    pub server_side: String,
+    pub published: String,
+    pub updated: String,
+    pub license: Option<ProjectLicense>,
+    /// Source code, issues, wiki and Discord, where the project has them.
+    pub links: Vec<ProjectLink>,
+    /// Pictures from Modrinth's CDN, featured first.
+    pub gallery: Vec<GalleryImage>,
+    /// Who makes it, owners first.
+    pub team: Vec<String>,
+    /// The version Install picks for the pack's game, and the mods it needs.
+    pub version: Option<VersionPick>,
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLicense {
+    pub id: String,
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLink {
+    /// source, issues, wiki or discord.
+    pub kind: &'static str,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryImage {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionPick {
+    pub number: String,
+    /// release, beta or alpha.
+    pub kind: String,
+    pub published: String,
+    /// The mods this version needs, with whether the pack or the player already has each.
+    pub needs: Vec<Needed>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Needed {
+    pub project_id: String,
+    pub title: String,
+    pub status: Status,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallOutcome {
@@ -109,6 +189,86 @@ struct ApiHit {
 struct ApiProject {
     title: String,
     icon_url: Option<String>,
+}
+
+/// A project as /project/{id} describes it, for the details view.
+#[derive(Debug, Clone, Deserialize)]
+struct ApiProjectFull {
+    id: String,
+    #[serde(default)]
+    slug: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    body: String,
+    icon_url: Option<String>,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    followers: u64,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    client_side: String,
+    #[serde(default)]
+    server_side: String,
+    #[serde(default)]
+    published: String,
+    #[serde(default)]
+    updated: String,
+    license: Option<ApiLicense>,
+    issues_url: Option<String>,
+    source_url: Option<String>,
+    wiki_url: Option<String>,
+    discord_url: Option<String>,
+    #[serde(default)]
+    gallery: Vec<ApiGalleryImage>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiLicense {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiGalleryImage {
+    url: String,
+    #[serde(default)]
+    featured: bool,
+    title: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    ordering: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiMember {
+    user: ApiUser,
+    #[serde(default)]
+    ordering: i64,
+    #[serde(default = "accepted")]
+    accepted: bool,
+}
+
+fn accepted() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiUser {
+    username: String,
+}
+
+/// Just a project's id and name, from /projects?ids=[...].
+#[derive(Debug, Clone, Deserialize)]
+struct ApiProjectName {
+    id: String,
+    title: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -595,6 +755,138 @@ pub async fn drop_pack_duplicates(paths: &Paths, manifest: &Manifest) -> Vec<Str
     deleted
 }
 
+// ------------------------------------------------------------------ a mod's details
+
+/// Modrinth's answers by project, with when they came.
+type DetailsCache = HashMap<String, (Instant, Arc<ProjectDetails>)>;
+
+fn details_cache() -> MutexGuard<'static, DetailsCache> {
+    static CACHE: OnceLock<Mutex<DetailsCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A list of ids as Modrinth's batch endpoints take them: ?ids=["a","b"].
+fn batch_url(path: &str, ids: &[String]) -> Url {
+    let mut url = api_url(path);
+    url.query_pairs_mut().append_pair("ids", &serde_json::json!(ids).to_string());
+    url
+}
+
+/// The team's names in Modrinth's own order (owners first), without pending invites.
+fn team_names(mut members: Vec<ApiMember>) -> Vec<String> {
+    members.retain(|m| m.accepted && !m.user.username.trim().is_empty());
+    members.sort_by_key(|m| m.ordering);
+    let mut names: Vec<String> = Vec::new();
+    for member in members {
+        if !names.contains(&member.user.username) {
+            names.push(member.user.username);
+        }
+    }
+    names.truncate(MAX_TEAM);
+    names
+}
+
+fn short(text: Option<String>, max: usize) -> Option<String> {
+    let text = text?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text,
+    })
+}
+
+/// What the details view gets from Modrinth's answer: links only over https, pictures only from
+/// Modrinth's own CDN, and nothing too long. The status is filled in by the caller.
+fn shape_project(project: ApiProjectFull, team: Vec<String>, version: Option<VersionPick>) -> ProjectDetails {
+    let https = |url: Option<String>| url.as_deref().and_then(crate::mod_facts::https_link);
+    let links = [("source", project.source_url), ("issues", project.issues_url), ("wiki", project.wiki_url), ("discord", project.discord_url)]
+        .into_iter()
+        .filter_map(|(kind, url)| https(url).map(|url| ProjectLink { kind, url }))
+        .collect();
+    let mut gallery: Vec<ApiGalleryImage> = project.gallery.into_iter().filter(|image| image.url.starts_with(ICON_ORIGIN)).collect();
+    gallery.sort_by(|a, b| b.featured.cmp(&a.featured).then(a.ordering.cmp(&b.ordering)));
+    let gallery = gallery
+        .into_iter()
+        .take(MAX_GALLERY)
+        .map(|image| GalleryImage { url: image.url, title: short(image.title, 80), description: short(image.description, 240) })
+        .collect();
+    let body = match project.body.char_indices().nth(MAX_BODY_CHARS) {
+        Some((at, _)) => project.body[..at].to_string(),
+        None => project.body,
+    };
+    ProjectDetails {
+        project_id: project.id,
+        slug: project.slug,
+        title: project.title,
+        description: project.description,
+        body,
+        icon_url: icon(project.icon_url),
+        downloads: project.downloads,
+        followers: project.followers,
+        categories: project.categories,
+        client_side: project.client_side,
+        server_side: project.server_side,
+        published: project.published,
+        updated: project.updated,
+        license: project.license.filter(|l| !l.id.is_empty() || !l.name.is_empty()).map(|l| ProjectLicense { id: l.id, name: l.name, url: https(l.url) }),
+        links,
+        gallery,
+        team,
+        version,
+        status: Status::Available,
+    }
+}
+
+/// The mods a version needs, by name. Dependencies given only as a version are looked up.
+async fn needed_by_version(net: &Net, version: &ApiVersion) -> Vec<Needed> {
+    let required: Vec<&ApiDependency> = version.dependencies.iter().filter(|d| d.dependency_type == "required").collect();
+    let mut projects: Vec<String> = required.iter().filter_map(|d| d.project_id.clone()).filter(|id| is_id(id)).collect();
+    let by_version: Vec<String> = required.iter().filter(|d| d.project_id.is_none()).filter_map(|d| d.version_id.clone()).filter(|id| is_id(id)).collect();
+    if !by_version.is_empty() {
+        if let Ok(versions) = get::<Vec<ApiVersion>>(net, &batch_url("versions", &by_version), "Modrinth's versions").await {
+            projects.extend(versions.into_iter().map(|v| v.project_id).filter(|id| is_id(id)));
+        }
+    }
+    projects.sort();
+    projects.dedup();
+    projects.truncate(MAX_PROJECTS);
+    if projects.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<ApiProjectName> = get(net, &batch_url("projects", &projects), "Modrinth's mod names").await.unwrap_or_default();
+    projects
+        .into_iter()
+        .map(|id| {
+            let title = names.iter().find(|n| n.id == id).map_or_else(|| id.clone(), |n| n.title.clone());
+            Needed { project_id: id, title, status: Status::Available }
+        })
+        .collect()
+}
+
+/// Asks Modrinth about a mod: the project, its team and the version Install would pick.
+async fn fetch_details(net: &Net, manifest: Option<&Manifest>, project_id: &str) -> Result<ProjectDetails> {
+    let (minecraft, loader) = target(manifest);
+    let (project_url, members_url, all_versions_url) = (api_url(&format!("project/{project_id}")), api_url(&format!("project/{project_id}/members")), versions_url(project_id, &minecraft, &loader));
+    let (project, members, versions) = tokio::join!(
+        get::<ApiProjectFull>(net, &project_url, "Modrinth's mod details"),
+        get::<Vec<ApiMember>>(net, &members_url, "Modrinth's team list"),
+        get::<Vec<ApiVersion>>(net, &all_versions_url, "Modrinth's versions"),
+    );
+    let project = project?;
+    let version = match versions.ok().as_deref().and_then(|all| pick_version(all, &minecraft, &loader)) {
+        Some(picked) => Some(VersionPick {
+            number: picked.version_number.clone(),
+            kind: picked.version_type.clone(),
+            published: picked.date_published.clone(),
+            needs: needed_by_version(net, picked).await,
+        }),
+        None => None,
+    };
+    Ok(shape_project(project, members.map(team_names).unwrap_or_default(), version))
+}
+
 // ------------------------------------------------------------------ commands
 
 /// The Minecraft version and loader to search for: the installed pack's.
@@ -665,6 +957,35 @@ pub async fn modrinth_remove(app: AppHandle, project_id: String) -> Result<()> {
     let removed = remove(&paths, &project_id).await?;
     launcher.note_extras(&app, &[], &removed);
     Ok(())
+}
+
+/// Everything the details view shows about a mod on Modrinth, kept for a few minutes.
+#[tauri::command]
+pub async fn modrinth_project(app: AppHandle, project_id: String) -> Result<ProjectDetails> {
+    if !is_id(&project_id) {
+        return Err(Error::Message("That isn't a mod from Modrinth.".into()));
+    }
+    let launcher = app.state::<Launcher>();
+    let manifest = launcher.installed_manifest();
+    let cached = details_cache().get(&project_id).filter(|(at, _)| at.elapsed() < DETAILS_TTL).map(|(_, details)| details.clone());
+    let details = match cached {
+        Some(details) => details,
+        None => {
+            let fresh = Arc::new(fetch_details(launcher.net(), manifest.as_deref(), &project_id).await?);
+            let mut cache = details_cache();
+            cache.retain(|_, (at, _)| at.elapsed() < DETAILS_TTL);
+            cache.insert(project_id.clone(), (Instant::now(), fresh.clone()));
+            fresh
+        }
+    };
+    // Whether the pack or the player has a mod changes; Modrinth's answer doesn't.
+    let store = Store::load(launcher.paths());
+    let mut out = (*details).clone();
+    out.status = status(&out.project_id, manifest.as_deref(), &store);
+    for needed in out.version.iter_mut().flat_map(|v| v.needs.iter_mut()) {
+        needed.status = status(&needed.project_id, manifest.as_deref(), &store);
+    }
+    Ok(out)
 }
 
 /// Opens a mod's page on modrinth.com in the player's browser.
@@ -881,6 +1202,61 @@ mod tests {
         std::fs::write(game.join("mods").join("yacl.jar"), b"jar").unwrap();
         assert!(check_pack_library(&pack, &yacl, &game, "Some Mod").is_ok(), "fine while the pack has it installed");
         let _ = std::fs::remove_dir_all(&game);
+    }
+
+    fn project(body: &str) -> ApiProjectFull {
+        ApiProjectFull {
+            id: "AANobbMI".into(),
+            slug: "sodium".into(),
+            title: "Sodium".into(),
+            description: "Fast.".into(),
+            body: body.into(),
+            icon_url: Some("https://cdn.modrinth.com/data/AANobbMI/icon.png".into()),
+            downloads: 10,
+            followers: 2,
+            categories: vec!["optimization".into()],
+            client_side: "required".into(),
+            server_side: "unsupported".into(),
+            published: "2021-01-03T00:56:52Z".into(),
+            updated: "2026-11-01T10:00:00Z".into(),
+            license: Some(ApiLicense { id: "MIT".into(), name: "MIT License".into(), url: Some("http://insecure.example.com/license".into()) }),
+            issues_url: Some("https://github.com/x/y/issues".into()),
+            source_url: Some("https://github.com/x/y".into()),
+            wiki_url: Some("javascript:alert(1)".into()),
+            discord_url: None,
+            gallery: vec![
+                ApiGalleryImage { url: "https://cdn.modrinth.com/data/x/images/b.png".into(), featured: false, title: Some("  Second\n one ".into()), description: None, ordering: 1 },
+                ApiGalleryImage { url: "https://evil.example.com/a.png".into(), featured: true, title: None, description: None, ordering: 0 },
+                ApiGalleryImage { url: "https://cdn.modrinth.com/data/x/images/c.png".into(), featured: true, title: None, description: Some("".into()), ordering: 5 },
+            ],
+        }
+    }
+
+    #[test]
+    fn details_keep_only_safe_links_and_modrinths_own_pictures() {
+        let details = shape_project(project("# Hi"), vec!["Jelly".into()], None);
+        assert_eq!(details.links, [ProjectLink { kind: "source", url: "https://github.com/x/y".into() }, ProjectLink { kind: "issues", url: "https://github.com/x/y/issues".into() }]);
+        assert_eq!(details.gallery.iter().map(|g| g.url.as_str()).collect::<Vec<_>>(), ["https://cdn.modrinth.com/data/x/images/c.png", "https://cdn.modrinth.com/data/x/images/b.png"], "featured first, other hosts left out");
+        assert_eq!(details.gallery[1].title.as_deref(), Some("Second one"));
+        assert_eq!(details.gallery[0].description, None);
+        assert_eq!(details.license, Some(ProjectLicense { id: "MIT".into(), name: "MIT License".into(), url: None }));
+        assert_eq!(details.icon_url.as_deref(), Some("https://cdn.modrinth.com/data/AANobbMI/icon.png"));
+        let long = shape_project(project(&"é".repeat(MAX_BODY_CHARS + 10)), vec![], None);
+        assert_eq!(long.body.chars().count(), MAX_BODY_CHARS);
+    }
+
+    #[test]
+    fn lists_the_team_in_modrinths_order() {
+        let member = |name: &str, ordering: i64, accepted: bool| ApiMember { user: ApiUser { username: name.into() }, ordering, accepted };
+        let names = team_names(vec![member("second", 1, true), member("owner", 0, true), member("invited", 2, false), member("owner", 3, true)]);
+        assert_eq!(names, ["owner", "second"]);
+    }
+
+    #[test]
+    fn asks_for_several_projects_at_once() {
+        let url = batch_url("projects", &["AANobbMI".into(), "gvQqBUqZ".into()]);
+        assert_eq!(url.path(), "/v2/projects");
+        assert!(url.query_pairs().any(|(k, v)| k == "ids" && v == r#"["AANobbMI","gvQqBUqZ"]"#));
     }
 
     #[test]

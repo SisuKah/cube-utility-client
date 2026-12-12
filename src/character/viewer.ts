@@ -1,62 +1,88 @@
-import { spawnCue } from './cues'
-import { EMOTES, stance, type Cue, type Emote } from './emotes'
-import { lookAt, mat4, multiply, perspective, transformPoint } from './math'
+import { Camera, EYE } from './camera'
+import { spawnCue, type CueContext } from './cues'
+import { Director, type Mood, type Vec3 } from './director'
+import { BASE_YAW, EMOTES, ramp, stance, type Cue, type Emote } from './emotes'
+import { transformPoint } from './math'
 import { anchorPoint } from './model'
+import { MOVES } from './moves'
+import { OPENINGS, rememberOpening } from './openings'
 import { createPose } from './pose'
-import { CharacterRenderer } from './renderer'
+import { CharacterRenderer, type CharacterLook } from './renderer'
+import type { StageState } from './stage'
 
-const FOV = (30 * Math.PI) / 180
-/** How much of the scene shows top to bottom, in skin pixels at the character (it is 32 tall). */
-const VIEW_HEIGHT = 44.5
-/** Camera height: chest level, which puts the feet near the bottom with room above the head. */
-const EYE_Y = 18.2
+/** How far above the stage the canvas reaches (CSS pixels), so the character can float and fly up. */
+export const EXTRA_TOP = 190
+/** And below it, so legs dangling over the platform's side edge aren't cut off. */
+export const EXTRA_BOTTOM = 64
+/** Seconds after the pointer last moved that the character still follows it. */
+const POINTER_INTEREST = 6
 
-/** The first emote comes soon after the screen opens, the rest at random. */
-const FIRST_DELAY: readonly [number, number] = [2.5, 4.5]
-const DELAY: readonly [number, number] = [6, 14]
-
-const between = ([min, max]: readonly [number, number]) => min + Math.random() * (max - min)
-
-function shuffled<T>(items: readonly T[]): T[] {
-  const out = [...items]
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[out[i], out[j]] = [out[j], out[i]]
-  }
-  return out
-}
+const ALL_MOVES: readonly Emote[] = [...EMOTES, ...Object.values(MOVES)]
 
 /**
- * The 3D character on Home: stands still, and every so often does a random emote.
- * Owns the WebGL canvas, the animation loop and the effects layer.
+ * The fade at the top of the canvas: at most this tall, and over by this far below the stage's
+ * top, well above the standing character's head (about 70 px below the stage's top).
+ */
+const FADE_HEIGHT = 130
+const FADE_CLEARANCE = 10
+
+/** The nearest ancestor that clips or scrolls its content (the page's scroll area). */
+function clippingParent(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY !== 'visible') return node
+  }
+  return null
+}
+
+/** Buttons, links and fields: clicks on them are never clicks on the character. */
+const INTERACTIVE = 'button, a, input, select, textarea, label, [role="menu"], [role="menuitem"], [role="tab"]'
+
+/**
+ * The 3D character on Home: lives on a floating platform, wanders around it, follows the
+ * pointer, reacts to clicks and to what the launcher is doing (see Director). Owns the WebGL
+ * canvas, the animation loop, the input listeners and the effects layer.
  */
 export class CharacterViewer {
   private renderer: CharacterRenderer
   /** Kept to upload again if the GPU context is lost and restored. */
   private skin: ImageData | null = null
   private contextLost = false
-  private readonly pose = createPose()
-  private readonly viewProjection = mat4()
+  private readonly camera = new Camera()
+  private readonly director = new Director()
+  private readonly heldPose = createPose()
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private readonly resizeObserver: ResizeObserver
+  private readonly opened = performance.now() / 1000
   private slim = false
-  private cssWidth = 0
-  private cssHeight = 0
   private frame = 0
   private lastFrame = 0
-  private emote: Emote | null = null
-  private emoteStart = 0
-  private nextCue = 0
-  private nextEmoteAt = 0
-  private bag: Emote[] = []
-  private lastEmote: Emote | null = null
-  /** Dev tools: hold one moment of an emote on screen, or turn the character around. */
-  private held: { emote: Emote; t: number } | null = null
+  private mood: Mood = 'idle'
+  private moodOverride: Mood | null = null
+  private playButton: HTMLElement | null = null
+  private playHovered = false
+  /** Where the pointer is (client pixels), and when it last moved or something was pressed. */
+  private pointer: { x: number; y: number } | null = null
+  private pointerMovedAt = -100
+  private lastInputAt = performance.now() / 1000
+  private hovering = false
+  private readonly stage: StageState = { time: 0, strength: 0, ripple: { x: 0, z: 0, age: -1 }, block: null, orbiters: true }
+  private readonly look: CharacterLook = { hidden: false, alpha: 1, tint: 0, tool: 0 }
+  /** Dev tools: hold one moment of a move on screen, or turn the character around. */
+  private held: { move: Emote; t: number } | null = null
   private devTurn = 0
   private devOrder = 0
   private disposed = false
+  /** The element holding the canvas and the effects, whose top edge fades out, and what clips it. */
+  private readonly fadeHost: HTMLElement | null
+  private readonly clipper: HTMLElement | null
+  private fade = ''
+  /** The opening scene has been set up (it waits while motion is reduced). */
+  private sceneSet = false
+  private rememberTimer = 0
 
-  static create(canvas: HTMLCanvasElement, effects: HTMLElement): CharacterViewer | null {
+  /** `mood`: what the launcher is doing as the stage opens, so the character opens on it. */
+  static create(canvas: HTMLCanvasElement, effects: HTMLElement, mood: Mood = 'idle'): CharacterViewer | null {
     const gl = canvas.getContext('webgl', {
       alpha: true,
       antialias: true,
@@ -67,7 +93,7 @@ export class CharacterViewer {
     })
     if (!gl) return null
     try {
-      return new CharacterViewer(canvas, gl, effects)
+      return new CharacterViewer(canvas, gl, effects, mood)
     } catch (error) {
       console.warn('3D character unavailable:', error)
       return null
@@ -77,9 +103,15 @@ export class CharacterViewer {
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly gl: WebGLRenderingContext,
-    private readonly effects: HTMLElement
+    private readonly effects: HTMLElement,
+    mood: Mood
   ) {
     this.renderer = new CharacterRenderer(gl)
+    this.mood = mood
+    // Found in the middle of something, before the first frame is drawn.
+    if (!this.still) this.openStage()
+    this.fadeHost = canvas.parentElement
+    this.clipper = this.fadeHost ? clippingParent(this.fadeHost) : null
     canvas.addEventListener('webglcontextlost', this.onContextLost)
     canvas.addEventListener('webglcontextrestored', this.onContextRestored)
     this.resizeObserver = new ResizeObserver(() => this.resize())
@@ -88,12 +120,16 @@ export class CharacterViewer {
     this.resize()
     document.addEventListener('visibilitychange', this.onVisibility)
     this.reducedMotion.addEventListener('change', this.onMotionPreference)
+    window.addEventListener('pointermove', this.onPointerMove, { passive: true })
+    window.addEventListener('pointerdown', this.onPointerDown, { passive: true })
+    window.addEventListener('keydown', this.onKey, { passive: true })
+    document.documentElement.addEventListener('mouseleave', this.onPointerLeave)
     if (import.meta.env.DEV) {
       window.addEventListener('cuc:emote', this.onDevEmote)
+      window.addEventListener('cuc:act', this.onDevAct)
       window.cucCharacter = this.devTools()
     }
     this.lastFrame = performance.now() / 1000
-    this.nextEmoteAt = this.lastFrame + between(FIRST_DELAY)
     this.start()
   }
 
@@ -103,29 +139,45 @@ export class CharacterViewer {
     this.slim = slim
     if (this.contextLost) return
     this.renderer.setSkin(pixels)
-    this.draw(performance.now() / 1000)
+    this.draw()
   }
 
-  /** Starts an emote right away. */
+  /** What the launcher is doing: the character mines while it downloads, blasts off on PLAY… */
+  setMood(mood: Mood): void {
+    this.mood = mood
+  }
+
+  /** PLAY, and whether the pointer (or keyboard focus) is on it: the character points at it. */
+  setPlay(button: HTMLElement | null, hovered: boolean): void {
+    this.playButton = button
+    this.playHovered = hovered
+  }
+
+  /** Starts an emote or move right away. */
   play(id: string): void {
-    const emote = EMOTES.find((e) => e.id === id)
-    if (!emote) return
     this.held = null
-    this.begin(emote, performance.now() / 1000)
+    this.director.playId(id)
   }
 
   dispose(): void {
     this.disposed = true
+    clearTimeout(this.rememberTimer)
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.reducedMotion.removeEventListener('change', this.onMotionPreference)
+    window.removeEventListener('pointermove', this.onPointerMove)
+    window.removeEventListener('pointerdown', this.onPointerDown)
+    window.removeEventListener('keydown', this.onKey)
+    document.documentElement.removeEventListener('mouseleave', this.onPointerLeave)
     if (import.meta.env.DEV) {
       window.removeEventListener('cuc:emote', this.onDevEmote)
+      window.removeEventListener('cuc:act', this.onDevAct)
       delete window.cucCharacter
     }
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored)
+    this.setCursor(false)
     this.effects.replaceChildren()
     this.renderer.dispose()
     // Hand the GPU context back once the canvas is gone for good. (In development
@@ -158,7 +210,7 @@ export class CharacterViewer {
     cancelAnimationFrame(this.frame)
     if (this.disposed || this.contextLost) return
     if (this.still || document.hidden) {
-      this.draw(performance.now() / 1000)
+      this.draw()
       return
     }
     this.frame = requestAnimationFrame(this.tick)
@@ -167,158 +219,330 @@ export class CharacterViewer {
   private readonly onVisibility = () => this.start()
 
   private readonly onMotionPreference = () => {
-    this.emote = null
+    if (!this.still && !this.sceneSet) this.openStage()
     this.start()
+  }
+
+  private openStage(forced?: string): string {
+    this.sceneSet = true
+    const scene = this.director.open(this.moodOverride ?? this.mood, forced)
+    if (!forced) this.rememberLater(scene)
+    return scene
+  }
+
+  /**
+   * Remembers the opening scene, so the next one differs, once the stage has been up a moment.
+   * (React's development mode sets the stage up twice and throws the first away at once; that
+   * one mustn't count.)
+   */
+  private rememberLater(scene: string): void {
+    clearTimeout(this.rememberTimer)
+    this.rememberTimer = window.setTimeout(() => rememberOpening(scene), 400)
+  }
+
+  private readonly onPointerMove = (event: PointerEvent) => {
+    this.pointer = { x: event.clientX, y: event.clientY }
+    this.pointerMovedAt = this.lastInputAt = performance.now() / 1000
+  }
+
+  private readonly onPointerLeave = () => {
+    this.pointer = null
+  }
+
+  private readonly onKey = () => {
+    this.lastInputAt = performance.now() / 1000
+  }
+
+  private readonly onPointerDown = (event: PointerEvent) => {
+    this.lastInputAt = performance.now() / 1000
+    if (this.still || event.button !== 0) return
+    if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
+    const rect = this.canvas.getBoundingClientRect()
+    if (this.hitTest(event.clientX - rect.left, event.clientY - rect.top)) this.director.click()
   }
 
   private readonly tick = (ms: number) => {
     this.frame = requestAnimationFrame(this.tick)
     const now = ms / 1000
-    // Coming back from a hidden window or a stalled tab: carry on where it left off.
-    const gap = now - this.lastFrame
-    if (gap > 0.25) {
-      this.emoteStart += gap
-      this.nextEmoteAt += gap
-    }
+    const dt = Math.max(0, now - this.lastFrame)
     this.lastFrame = now
+    // Back from a hidden window: whatever was flying off is gone by now.
+    if (dt > 1) this.director.skipAhead()
+    const cues = this.held ? [] : this.director.update(dt, this.input(now))
+    this.draw()
+    for (const cue of cues) this.fire(cue)
+  }
 
-    if (!this.emote && !this.held && now >= this.nextEmoteAt) this.begin(this.pick(), now)
-    // Every display frame, standing still too: at half rate the idle arm sway looked choppy.
-    // The loop stops while the window is hidden, which it is while the game runs.
-    this.draw(now)
+  /**
+   * The top of the canvas fades out, so flying off or floating high melts away instead of being
+   * cut by a hard line: at the canvas's own top, or lower where the scrolling page clips it.
+   * The fade always ends above the standing character's head.
+   */
+  private updateFade(rect: DOMRect): void {
+    const host = this.fadeHost
+    if (!host) return
+    const clip = this.clipper ? this.clipper.getBoundingClientRect().top : 0
+    const start = Math.max(0, Math.round(clip - rect.top))
+    const end = Math.max(start + 40, Math.min(start + FADE_HEIGHT, EXTRA_TOP + FADE_CLEARANCE))
+    const mask = `linear-gradient(to bottom, transparent ${start}px, #000 ${end}px)`
+    if (mask === this.fade) return
+    this.fade = mask
+    host.style.setProperty('mask-image', mask)
+    host.style.setProperty('-webkit-mask-image', mask)
+  }
 
-    if (this.emote) {
-      const t = now - this.emoteStart
-      const cues = this.emote.cues ?? []
-      while (this.nextCue < cues.length && cues[this.nextCue].at <= t) this.fire(cues[this.nextCue++])
-      if (t >= this.emote.duration) {
-        this.emote = null
-        this.nextEmoteAt = now + between(DELAY)
+  /** What the character can see this frame: the pointer, PLAY, the launcher's state. */
+  private input(now: number) {
+    const rect = this.canvas.getBoundingClientRect()
+    this.updateFade(rect)
+    const near = this.director.z
+    let look: Vec3 | null = null
+    let hovering = false
+    if (this.pointer) {
+      const x = this.pointer.x - rect.left
+      const y = this.pointer.y - rect.top
+      if (now - this.pointerMovedAt < POINTER_INTEREST) look = this.camera.pointAt(x, y, near + 38)
+      hovering = this.hitTest(x, y)
+    }
+    if (hovering !== this.hovering) {
+      this.hovering = hovering
+      this.setCursor(hovering)
+    }
+    let play: Vec3 | null = null
+    if (this.playHovered && this.playButton?.isConnected) {
+      const b = this.playButton.getBoundingClientRect()
+      play = this.camera.pointAt(b.left + b.width / 2 - rect.left, b.top + b.height / 2 - rect.top, near + 22)
+    }
+    return { look, hovering, play, viewer: EYE, mood: this.moodOverride ?? this.mood, idleFor: now - this.lastInputAt }
+  }
+
+  /** A pointer cursor while over the character, which can be clicked. */
+  private setCursor(on: boolean): void {
+    const host = this.canvas.closest('section')
+    if (host instanceof HTMLElement) host.style.cursor = on ? 'pointer' : ''
+  }
+
+  /** Whether a point on the canvas (CSS pixels) is on the character, by the outline of its parts. */
+  private hitTest(x: number, y: number): boolean {
+    if (this.director.hidden || this.still) return false
+    const pad = 4
+    for (const part of this.renderer.geometry(this.slim).parts) {
+      const box = part.boxes[0]
+      const m = this.renderer.matrices[part.name]
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      for (let i = 0; i < 8; i++) {
+        const cx = box.from[0] + (i & 1 ? box.size[0] : 0)
+        const cy = box.from[1] + (i & 2 ? box.size[1] : 0)
+        const cz = box.from[2] + (i & 4 ? box.size[2] : 0)
+        const [wx, wy, wz] = transformPoint(m, cx, cy, cz)
+        const [sx, sy] = this.camera.project(wx, wy, wz)
+        minX = Math.min(minX, sx)
+        minY = Math.min(minY, sy)
+        maxX = Math.max(maxX, sx)
+        maxY = Math.max(maxY, sy)
       }
+      if (x >= minX - pad && x <= maxX + pad && y >= minY - pad && y <= maxY + pad) return true
     }
+    return false
   }
 
-  private begin(emote: Emote, now: number): void {
-    this.emote = emote
-    this.lastEmote = emote
-    this.emoteStart = now
-    this.nextCue = 0
-  }
-
-  /** Every emote once, in a random order, before any repeats. */
-  private pick(): Emote {
-    if (this.bag.length === 0) {
-      this.bag = shuffled(EMOTES)
-      // The bag is used from the end; don't open with the emote that just played.
-      const last = this.bag.length - 1
-      if (this.bag[last] === this.lastEmote) [this.bag[0], this.bag[last]] = [this.bag[last], this.bag[0]]
-    }
-    return this.bag.pop() as Emote
-  }
-
-  private composePose(now: number): void {
-    stance(this.still ? 0 : now, this.pose)
-    if (this.held) this.held.emote.pose(this.held.t, this.pose)
-    else if (this.emote) this.emote.pose(Math.min(now - this.emoteStart, this.emote.duration), this.pose)
-    this.pose.root.ry += this.devTurn
-  }
-
-  private draw(now: number): void {
+  private draw(): void {
     if (this.disposed || this.contextLost || this.canvas.width === 0) return
-    this.composePose(now)
-    this.renderer.render(this.pose, this.slim, this.viewProjection, this.canvas.width, this.canvas.height)
+    const director = this.director
+    let pose = director.pose
+    const look = this.look
+    if (this.held) {
+      stance(0, this.heldPose, BASE_YAW)
+      this.held.move.pose(this.held.t, this.heldPose)
+      this.heldPose.root.ry += this.devTurn
+      pose = this.heldPose
+      look.hidden = false
+      look.alpha = 1
+      look.tint = 0
+      look.tool = this.held.move.id === 'mine' ? 1 : 0
+    } else {
+      if (this.still) {
+        const fresh = !director.holdsStill
+        director.stand()
+        if (fresh) this.rememberLater(director.opening)
+      }
+      look.hidden = director.hidden
+      look.alpha = director.alpha
+      look.tint = director.tint
+      look.tool = director.tool
+    }
+    const stage = this.stage
+    // Real time, also for storyboards (which pass 0 to freeze the idle sway).
+    const age = performance.now() / 1000 - this.opened
+    stage.time = this.still ? 0 : age
+    stage.strength = this.still ? 1 : ramp(age, 0, 0.9)
+    const rippleAge = director.now - director.impact.at
+    stage.ripple.x = director.impact.x
+    stage.ripple.z = director.impact.z
+    stage.ripple.age = !this.still && rippleAge >= 0 && rippleAge < 2.5 ? rippleAge : -1
+    stage.block = this.held || this.still ? null : director.block
+    this.renderer.render(pose, this.slim, this.camera.viewProjection, this.canvas.width, this.canvas.height, stage, look)
   }
 
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    this.cssWidth = rect.width
-    this.cssHeight = rect.height
     this.canvas.width = Math.round(rect.width * dpr)
     this.canvas.height = Math.round(rect.height * dpr)
-    const distance = VIEW_HEIGHT / 2 / Math.tan(FOV / 2)
-    const projection = perspective(mat4(), FOV, rect.width / rect.height, 10, 400)
-    const view = lookAt(mat4(), [0, EYE_Y, distance], [0, EYE_Y, 0])
-    multiply(this.viewProjection, projection, view)
-    this.draw(performance.now() / 1000)
+    this.camera.resize(rect.width, rect.height, Math.min(EXTRA_TOP, rect.height * 0.4), Math.min(EXTRA_BOTTOM, rect.height * 0.2))
+    this.updateFade(rect)
+    this.draw()
   }
 
-  /** Where a point in the scene lands on the canvas, in CSS pixels. */
-  private project(x: number, y: number, z: number): [number, number] {
-    const m = this.viewProjection
-    const cx = m[0] * x + m[4] * y + m[8] * z + m[12]
-    const cy = m[1] * x + m[5] * y + m[9] * z + m[13]
-    const w = m[3] * x + m[7] * y + m[11] * z + m[15]
-    return [(cx / w / 2 + 0.5) * this.cssWidth, (0.5 - cy / w / 2) * this.cssHeight]
+  /** How big things are at a point in the scene: CSS pixels per skin pixel, as a factor of the usual size. */
+  private sizeAt(x: number, y: number, z: number): number {
+    const [, y0] = this.camera.project(x, y, z)
+    const [, y1] = this.camera.project(x, y + 10, z)
+    return Math.abs(y0 - y1) / 10 / 11
   }
 
   private fire(cue: Cue): void {
-    const anchor = anchorPoint(cue.from, this.slim)
-    const [x, y, z] = transformPoint(this.renderer.matrices[anchor.part], anchor.at[0], anchor.at[1], anchor.at[2])
-    const [sx, sy] = this.project(x, y, z)
+    const director = this.director
+    const context: CueContext = {}
+    let point: [number, number, number]
+    if (cue.from === 'block') {
+      const block = director.block
+      if (!block) return
+      point = [block.x, block.size * Math.max(0.3, block.grow) * 0.85, block.z]
+      context.colors = director.bitColors()
+    } else {
+      const anchor = anchorPoint(cue.from, this.slim)
+      point = transformPoint(this.renderer.matrices[anchor.part], anchor.at[0], anchor.at[1], anchor.at[2])
+    }
+    if (cue.kind === 'ring' || cue.kind === 'dust' || cue.kind === 'beam') {
+      // These lie on the floor (or stand on it).
+      if (cue.from === 'feet') point = [director.x, 0, director.z]
+      point[1] = 0.05
+      const [cx] = this.camera.project(point[0], 0, point[2])
+      const [lx] = this.camera.project(point[0] - 3, 0, point[2])
+      const [, fy] = this.camera.project(point[0], 0, point[2] + 3)
+      const [, by] = this.camera.project(point[0], 0, point[2] - 3)
+      context.floor = { w: Math.abs(cx - lx) * 2, h: Math.abs(fy - by) }
+    }
+    context.scale = this.sizeAt(point[0], point[1], point[2])
+    const [sx, sy] = this.camera.project(point[0], point[1], point[2])
     // A knock shakes the whole screen a little, as if the glass was hit.
     const shake = this.canvas.closest('main') ?? this.effects
-    spawnCue(this.effects, shake, cue, sx, sy)
+    spawnCue(this.effects, shake, cue, sx, sy, context)
   }
 
   private readonly onDevEmote = (event: Event) => {
     const id = (event as CustomEvent<string | undefined>).detail
-    const emote = (id && EMOTES.find((e) => e.id === id)) || EMOTES[this.devOrder++ % EMOTES.length]
+    const emote = (id && ALL_MOVES.find((e) => e.id === id)) || EMOTES[this.devOrder++ % EMOTES.length]
     console.info(`Emote: ${emote.name}`)
     this.play(emote.id)
   }
 
-  /** `window.cucCharacter` in the browser preview, for checking emotes by hand. */
+  private readonly onDevAct = (event: Event) => {
+    const name = (event as CustomEvent<string>).detail
+    if (name.startsWith('mood:')) {
+      const mood = name.slice(5)
+      this.moodOverride = mood === 'auto' ? null : (mood as Mood)
+      return
+    }
+    this.held = null
+    if (name === 'opening' || name.startsWith('opening:')) {
+      console.info(`Opening: ${this.openStage(name.slice(8) || undefined)}`)
+      return
+    }
+    this.director.doAct(name)
+  }
+
+  /** `window.cucCharacter` in the browser preview, for checking moves by hand. */
   private devTools(): CharacterDevTools {
     // Lets release builds drop all of this.
     if (!import.meta.env.DEV) throw new Error('Dev tools only exist in the browser preview')
     return {
       emotes: EMOTES.map((e) => e.id),
-      playing: () => this.emote?.id ?? null,
+      moves: Object.keys(MOVES),
+      openings: [...OPENINGS],
+      opening: (id) => {
+        this.held = null
+        this.effects.replaceChildren()
+        return this.openStage(id)
+      },
+      playing: () => this.director.describe(),
       play: (id) => this.play(id),
+      act: (name) => {
+        this.held = null
+        return this.director.doAct(name)
+      },
+      mood: (mood) => {
+        this.moodOverride = mood
+      },
+      advance: (seconds) => {
+        this.held = null
+        const steps = Math.round(seconds * 60)
+        const now = performance.now() / 1000
+        for (let i = 0; i < steps; i++) {
+          const cues = this.director.update(1 / 60, this.input(now))
+          if (i === steps - 1) {
+            this.draw()
+            for (const cue of cues) this.fire(cue)
+          }
+        }
+        this.draw()
+        return this.director.describe()
+      },
+      state: () => ({
+        act: this.director.describe(),
+        x: this.director.x,
+        z: this.director.z,
+        yaw: this.director.yaw,
+        mood: this.moodOverride ?? this.mood,
+        hidden: this.director.hidden,
+        idleFor: performance.now() / 1000 - this.lastInputAt
+      }),
       skin: (pixels, slim) => this.setSkin(pixels, slim),
       hold: (id, t) => {
-        const emote = EMOTES.find((e) => e.id === id)
-        this.held = emote ? { emote, t } : null
-        this.emote = null
-        this.draw(performance.now() / 1000)
+        const move = ALL_MOVES.find((e) => e.id === id)
+        this.held = move ? { move, t } : null
+        this.draw()
       },
       release: () => {
         this.held = null
         this.devTurn = 0
-        this.nextEmoteAt = performance.now() / 1000 + between(DELAY)
       },
       turn: (radians) => {
         this.devTurn = radians
-        this.draw(performance.now() / 1000)
+        this.draw()
       },
       storyboard: (id, count = 8) => {
-        const emote = EMOTES.find((e) => e.id === id)
-        if (!emote) return null
+        const move = ALL_MOVES.find((e) => e.id === id)
+        if (!move) return null
         const columns = 4
-        const w = Math.round(this.cssWidth / 2)
-        const h = Math.round(this.cssHeight / 2)
+        const rect = this.canvas.getBoundingClientRect()
+        const w = Math.round(rect.width / 2)
+        const h = Math.round(rect.height / 2)
         const sheet = document.createElement('canvas')
         sheet.width = columns * w
         sheet.height = Math.ceil(count / columns) * h
         const ctx = sheet.getContext('2d')
         if (!ctx) return null
-        ctx.fillStyle = '#0f1819'
+        ctx.fillStyle = '#0b1416'
         ctx.fillRect(0, 0, sheet.width, sheet.height)
         ctx.font = '600 12px system-ui'
         for (let i = 0; i < count; i++) {
-          const t = (emote.duration * i) / (count - 1)
-          this.held = { emote, t }
-          this.draw(0)
+          const t = (move.duration * i) / (count - 1)
+          this.held = { move, t }
+          this.draw()
           const x = (i % columns) * w
           const y = Math.floor(i / columns) * h
           ctx.drawImage(this.canvas, x, y, w, h)
           ctx.fillStyle = '#e4c084'
-          ctx.fillText(`${emote.name} ${t.toFixed(2)}s`, x + 8, y + 18)
+          ctx.fillText(`${move.name} ${t.toFixed(2)}s`, x + 8, y + 18)
         }
         this.held = null
-        this.draw(performance.now() / 1000)
+        this.draw()
         return sheet.toDataURL()
       }
     }
@@ -327,12 +551,25 @@ export class CharacterViewer {
 
 export interface CharacterDevTools {
   emotes: string[]
-  /** The emote playing right now, if any. */
+  /** Moves besides the emotes: hop, spin, float, launch, beamIn, mine, sit… */
+  moves: string[]
+  /** The scenes the stage can open with. */
+  openings: string[]
+  /** Starts the stage over in an opening scene (one of `openings`), or a random one; returns which. Doesn't count as the last opening. */
+  opening: (id?: string) => string
+  /** What the character is doing right now. */
   playing: () => string | null
   play: (id: string) => void
+  /** Starts a behaviour: walk, sit, mine, stop, back, or any emote or move id. */
+  act: (name: string) => boolean
+  /** Pretends the launcher is idle, busy (downloading), launching, playing or in error; null follows the real one. */
+  mood: (mood: Mood | null) => void
+  state: () => { act: string; x: number; z: number; yaw: number; mood: Mood; hidden: boolean; idleFor: number }
+  /** Runs the behaviour `seconds` ahead at 60 steps a second and draws the result (for checks while the window is hidden). */
+  advance: (seconds: number) => string
   /** Tries another skin (already in Minecraft's 64×64 layout). */
   skin: (pixels: ImageData, slim: boolean) => void
-  /** Freezes the character `t` seconds into an emote. */
+  /** Freezes the character `t` seconds into an emote or move. */
   hold: (id: string, t: number) => void
   release: () => void
   /** Turns the whole character, to look at its sides and back. */
@@ -348,5 +585,10 @@ declare global {
   interface WindowEventMap {
     /** Dev panel: play an emote (by id, or the next one in the list). */
     'cuc:emote': CustomEvent<string | undefined>
+    /**
+     * Dev panel: start a behaviour, `mood:<mood>` to pretend the launcher is doing something, or
+     * `opening` (`opening:<scene>`) to start the stage over in a random (or given) opening scene.
+     */
+    'cuc:act': CustomEvent<string>
   }
 }

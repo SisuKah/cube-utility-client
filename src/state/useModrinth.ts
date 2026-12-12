@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { inApp, modrinth, type ModrinthHit, type ModrinthPage } from '../native'
-import { sampleModrinthPage } from '../data/pack'
+import { inApp, modrinth, type ModrinthHit, type ModrinthPage, type ModrinthProject } from '../native'
+import { sampleModrinthPage, sampleModrinthProject } from '../data/pack'
 
 /** What an install is doing, per mod. */
 export type InstallJob = { state: 'installing' } | { state: 'done'; message: string } | { state: 'failed'; message: string }
@@ -129,6 +129,40 @@ export function useModrinth(active: boolean): ModrinthState {
   }
 }
 
+export interface ProjectState {
+  project: ModrinthProject | null
+  loading: boolean
+  error: string
+  retry: () => void
+}
+
+/** A mod's page on Modrinth, for the details view. Nothing is asked while `projectId` is null. */
+export function useModrinthProject(projectId: string | null): ProjectState {
+  const [project, setProject] = useState<ModrinthProject | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    setProject(null)
+    setError('')
+    if (!projectId) {
+      setLoading(false)
+      return
+    }
+    let alive = true
+    setLoading(true)
+    api
+      .project(projectId)
+      .then((next) => alive && setProject(next))
+      .catch((reason: unknown) => alive && setError(String(reason)))
+      .finally(() => alive && setLoading(false))
+    return () => {
+      alive = false
+    }
+  }, [projectId, attempt])
+  return { project, loading, error, retry: () => setAttempt((n) => n + 1) }
+}
+
 export function listNames(names: string[]): string {
   if (names.length <= 1) return names.join('')
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
@@ -149,6 +183,10 @@ function demoApi(): typeof modrinth {
       return { installed: projectId === 'demo-shaders' ? ['Sample Shaders', 'Sample Library'] : ['Sample'], nextLaunch: false }
     },
     remove: async () => wait(300).then(() => undefined),
+    project: async (projectId) => {
+      await wait(350)
+      return sampleModrinthProject(projectId)
+    },
     openPage: async () => undefined
   }
 }

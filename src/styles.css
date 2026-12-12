@@ -1,15 +1,16 @@
 @import "tailwindcss";
 
-/* Design tokens, measured from the reference image (colors and mood only). */
+/* Design tokens, measured from the reference image (colors and mood only). Surfaces are tinted
+   glass, so the stars behind the launcher show through them a little. */
 @theme {
   --font-sans: "Manrope Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
 
-  --color-bg: #0a1112;
-  --color-surface-1: #0f1819;
-  --color-surface-2: #132021;
-  --color-surface-3: #1d3031;
-  --color-line: rgb(255 255 255 / 0.06);
-  --color-line-strong: rgb(255 255 255 / 0.12);
+  --color-bg: #060c0e;
+  --color-surface-1: rgb(13 23 25 / 0.8);
+  --color-surface-2: rgb(19 33 35 / 0.84);
+  --color-surface-3: rgb(31 52 54 / 0.92);
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.13);
   --color-text: #e9efee;
   --color-text-2: #9aaba9;
   --color-text-3: #7e8f8d;
@@ -95,7 +96,7 @@
     outline-offset: 2px;
   }
   select option {
-    background: var(--color-surface-2);
+    background: #132122;
     color: var(--color-text);
   }
   input[type="range"] {
@@ -118,12 +119,22 @@
 @utility stripes-dark {
   background-image: repeating-linear-gradient(90deg, #243031 0 2px, transparent 2px 5px);
 }
+/* Deep space: a dark base with teal and gold nebulae. The stars are a canvas over it (SpaceBackdrop). */
 @utility app-backdrop {
   background:
-    radial-gradient(760px 560px at 70% 52%, rgb(46 140 130 / 0.26), transparent 65%),
-    radial-gradient(1000px 620px at 8% -14%, rgb(46 120 112 / 0.22), transparent 62%),
-    radial-gradient(800px 500px at 100% 110%, rgb(205 167 106 / 0.07), transparent 60%),
-    var(--color-bg);
+    radial-gradient(700px 520px at 72% 50%, rgb(46 140 130 / 0.22), transparent 66%),
+    radial-gradient(520px 300px at 58% 18%, rgb(70 194 184 / 0.07), transparent 70%),
+    radial-gradient(1100px 640px at 4% -12%, rgb(46 120 112 / 0.24), transparent 62%),
+    radial-gradient(640px 420px at 22% 92%, rgb(205 167 106 / 0.07), transparent 68%),
+    radial-gradient(900px 520px at 104% 108%, rgb(205 167 106 / 0.1), transparent 62%),
+    radial-gradient(1400px 900px at 50% 40%, rgb(12 28 32 / 0.9), transparent 75%),
+    linear-gradient(180deg, #050a0c 0%, #081113 55%, #060c0e 100%);
+}
+/* The pills that hold tabs float over the stars like frosted glass. Few and small, so the blur stays cheap. */
+@layer components {
+  [class~="bg-surface-2/75"] {
+    backdrop-filter: blur(14px) saturate(1.2);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

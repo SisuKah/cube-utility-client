@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { DevPanel } from './components/DevPanel'
+import { SpaceBackdrop } from './components/SpaceBackdrop'
 import { TopBar, type Tab } from './components/TopBar'
 import { UpdateToast } from './components/UpdateToast'
 import { Home } from './screens/Home'
@@ -25,7 +26,9 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="app-backdrop flex h-full flex-col overflow-hidden">
+      {/* isolate: the stars sit above the backdrop's colours but under everything else. */}
+      <div className="app-backdrop relative isolate flex h-full flex-col overflow-hidden">
+        <SpaceBackdrop />
         <TopBar tab={tab} onTab={setTab} account={account} />
 
         <div ref={scrollArea} className="scroll-area min-h-0 flex-1 overflow-y-auto">
