@@ -41,13 +41,17 @@ import net.minecraft.resources.Identifier;
  * ({@link ShelfPanel}): one click switches a mod on, with no restart, and it gets a row of its
  * own under "Added mods". Under it, Browse Modrinth ({@link ModrinthPanel}) searches Modrinth and
  * adds any mod through the launcher, ready the next time the game starts.
+ *
+ * <p>Above them, Your stats ({@link StatsPanel}) shows the player's own CubeCraft stats, as Cube
+ * Utility keeps them on this computer: a private tab, with the leaderboard website's Join or Leave
+ * at the top. It's listed only when Cube Utility can give them.
  */
 public final class SettingsScreen extends Screen {
     private static final int TEXT = 0xE9EFEE, TEXT_2 = 0x9AABA9, TEXT_3 = 0x7E8F8D, GOLD = 0xE4C084, GOLD_DIM = 0xCDA76A, TEAL = 0x46C2B8;
     /** The mods' settings are laid out at least this wide (GUI units) when the window allows. */
     private static final int CHILD_MIN_WIDTH = 316;
-    /** Stand for Get more and Browse Modrinth where a tab's id goes. */
-    private static final String SHELF = "get-more", MODRINTH = "modrinth";
+    /** Stand for Your stats, Get more and Browse Modrinth where a tab's id goes. */
+    private static final String STATS = "your-stats", SHELF = "get-more", MODRINTH = "modrinth";
     /** How long a tab that was just got glows in the list, in seconds. */
     private static final float ARRIVAL = 1.6f;
     private static final Identifier GLOW = SpaceTextures.texture("glow");
@@ -58,7 +62,9 @@ public final class SettingsScreen extends Screen {
     /** The installed mods, minus those still asleep in Get more. */
     private List<ModEntry> tabs = visibleTabs();
     private final List<Row> rows = new ArrayList<>();
-    /** Get more, while it shows on the right instead of a tab's settings. */
+    /** Your stats, while it shows on the right instead of a tab's settings. */
+    private StatsPanel stats;
+    /** Get more, likewise. */
     private ShelfPanel shelf;
     /** Browse Modrinth, likewise. */
     private ModrinthPanel modrinth;
@@ -88,8 +94,8 @@ public final class SettingsScreen extends Screen {
     private float g, s, px, py, pw, ph, pad, sideW, listTop, listBottom, rowH, headerH, contentX, bodyX, bodyY, bodyW, bodyH;
     private float searchX, searchY, searchW, searchH;
 
-    /** One line of the list: a tab, a group's heading, Get more or Browse Modrinth. */
-    private record Row(ModEntry tab, ModEntry.Group header, boolean shelf, boolean modrinth) {
+    /** One line of the list: a tab, a group's heading, Your stats, Get more or Browse Modrinth. */
+    private record Row(ModEntry tab, ModEntry.Group header, boolean stats, boolean shelf, boolean modrinth) {
     }
 
     public SettingsScreen(Screen parent) {
@@ -145,12 +151,16 @@ public final class SettingsScreen extends Screen {
             // A mod's settings switched straight back to this page while opening (BadOptimizations
             // opens a text file this way). Showing it again would only repeat that.
             this.reentered = true;
+        } else if (this.stats != null) {
+            this.placeStats();
         } else if (this.shelf != null) {
             this.placeShelf();
         } else if (this.modrinth != null) {
             this.placeModrinth();
         } else if (this.selected == null) {
-            if (SHELF.equals(remembered) && !Shelf.mods().isEmpty()) {
+            if (STATS.equals(remembered) && StatsPanel.available()) {
+                this.openStats();
+            } else if (SHELF.equals(remembered) && !Shelf.mods().isEmpty()) {
                 this.openShelf();
             } else if (MODRINTH.equals(remembered)) {
                 this.openModrinth();
@@ -168,19 +178,33 @@ public final class SettingsScreen extends Screen {
     private void filter() {
         String words = this.query.trim().toLowerCase(Locale.ROOT);
         this.rows.clear();
+        if (StatsPanel.available() && statsMatches(words)) {
+            this.rows.add(new Row(null, null, true, false, false));
+        }
         if (shelfMatches(words)) {
-            this.rows.add(new Row(null, null, true, false));
+            this.rows.add(new Row(null, null, false, true, false));
         }
         if (modrinthMatches(words)) {
-            this.rows.add(new Row(null, null, false, true));
+            this.rows.add(new Row(null, null, false, false, true));
         }
         for (ModEntry.Group group : ModEntry.Group.values()) {
             List<ModEntry> found = this.tabs.stream().filter(m -> m.group == group && m.matches(words)).toList();
             if (!found.isEmpty()) {
-                this.rows.add(new Row(null, group, false, false));
-                found.forEach(m -> this.rows.add(new Row(m, null, false, false)));
+                this.rows.add(new Row(null, group, false, false, false));
+                found.forEach(m -> this.rows.add(new Row(m, null, false, false, false)));
             }
         }
+    }
+
+    /** Your stats shows in the list unless a search is clearly about something else. */
+    private static boolean statsMatches(String words) {
+        String all = "your stats statistics profile leaderboard website wins kills level points private";
+        for (String word : words.split("\\s+")) {
+            if (!word.isEmpty() && !all.contains(word)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Browse Modrinth shows in the list unless a search is clearly about something else. */
@@ -219,6 +243,23 @@ public final class SettingsScreen extends Screen {
             }
         }
         return true;
+    }
+
+    /** Shows Your stats on the right. */
+    void openStats() {
+        if (this.stats == null) {
+            this.closeChild();
+            this.selected = null;
+            remembered = STATS;
+            this.stats = new StatsPanel();
+            this.placeStats();
+        }
+    }
+
+    private void placeStats() {
+        if (this.stats != null) {
+            this.stats.place(this.bodyX, this.bodyY, this.bodyW, this.bodyH, this.s, this.g);
+        }
     }
 
     /** Shows Get more on the right. Returns it, so a test can press Get. */
@@ -434,8 +475,9 @@ public final class SettingsScreen extends Screen {
         }
     }
 
-    /** Lets the mod's page save what it keeps, and lets go of it (or of Get more, or Browse Modrinth). */
+    /** Lets the mod's page save what it keeps, and lets go of it (or of Your stats, Get more, or Browse Modrinth). */
     private void closeChild() {
+        this.stats = null;
         this.shelf = null;
         if (this.modrinth != null) {
             this.modrinth = null;
@@ -499,7 +541,14 @@ public final class SettingsScreen extends Screen {
         float mx = mouseX * this.g, my = mouseY * this.g;
         this.extractSidebar(graphics, paint, mx, my, k);
         this.extractHeader(paint, k);
-        if (this.shelf != null) {
+        if (this.stats != null) {
+            try {
+                this.stats.extract(graphics, paint, mx, my, k);
+            } catch (Throwable error) {
+                CubeUtilityClient.LOGGER.warn("Your stats couldn't be drawn", error);
+                this.stats = null;
+            }
+        } else if (this.shelf != null) {
             try {
                 this.shelf.extract(graphics, paint, mx, my, k);
             } catch (Throwable error) {
@@ -563,7 +612,7 @@ public final class SettingsScreen extends Screen {
                 continue;
             }
             if (y + this.rowH > this.listTop && y < this.listBottom) {
-                boolean chosen = row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab == this.selected;
+                boolean chosen = this.isChosen(row);
                 boolean hover = !chosen && mx >= rowLeft && mx < rowRight && my >= Math.max(y, this.listTop) && my < Math.min(y + this.rowH, this.listBottom);
                 if (chosen || hover) {
                     Paint.roundedRect(rowsBatch, rowLeft, y + 1f, rowRight - rowLeft, this.rowH - 2f, 11f * this.s, chosen ? 1f : 0f,
@@ -580,7 +629,11 @@ public final class SettingsScreen extends Screen {
                 float textX = ix + icon + Math.round(Math.max(9f, 12f * this.s));
                 float maxW = rowRight - textX - 6f;
                 String name, blurb;
-                if (row.shelf) {
+                if (row.stats) {
+                    this.extractStatsIcon(paint, ix, iy, icon, k);
+                    name = "Your stats";
+                    blurb = "Private: only you see them.";
+                } else if (row.shelf) {
                     int left = Shelf.available();
                     this.extractShelfIcon(paint, ix, iy, icon, left > 0, k);
                     name = "Get more";
@@ -657,6 +710,14 @@ public final class SettingsScreen extends Screen {
         paint.text(letters, font, Math.round(x + (size - tw) / 2f), Math.round(y + size / 2f + Fonts.size(font) * 0.36f), Rgb.alpha(own ? GOLD : TEAL, k), 0f);
     }
 
+    /** Your stats' icon: three bars on a gold tile. */
+    private void extractStatsIcon(Paint paint, float x, float y, float size, float k) {
+        QuadBatch tile = paint.solid();
+        Paint.roundedRect(tile, x, y, size, size, size * 0.26f, 0f, Rgb.alpha(GOLD, 0.16f * k), 0);
+        float mark = Math.round(size * 0.62f);
+        Paint.icon(tile, LineIcon.STATS, Math.round(x + (size - mark) / 2f), Math.round(y + (size - mark) / 2f), mark, Rgb.alpha(GOLD, k));
+    }
+
     /** Get more's icon: a gold sparkle on a gold tile, glowing softly while there are mods to get. */
     private void extractShelfIcon(Paint paint, float x, float y, float size, boolean twinkle, float k) {
         if (twinkle) {
@@ -694,7 +755,12 @@ public final class SettingsScreen extends Screen {
         float icon = Math.round(Math.max(36f, 56f * this.s));
         float x = Math.round(this.contentX + this.pad), y = Math.round(this.py + this.pad);
         String title, blurb, credit;
-        if (this.shelf != null) {
+        if (this.stats != null) {
+            this.extractStatsIcon(paint, x, y, icon, k);
+            title = "Your stats";
+            blurb = "Your CubeCraft stats, kept on this computer. Only you see them here.";
+            credit = this.stats.credit();
+        } else if (this.shelf != null) {
             this.extractShelfIcon(paint, x, y, icon, false, k);
             title = "Get more";
             blurb = "Popular mods that come with the client. Get one and it's on straight away.";
@@ -805,6 +871,11 @@ public final class SettingsScreen extends Screen {
         return row.header != null ? this.headerH : this.rowH;
     }
 
+    /** Whether the row is the one showing on the right. */
+    private boolean isChosen(Row row) {
+        return row.stats ? this.stats != null : row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab == this.selected;
+    }
+
     private Row rowAt(double mx, double my) {
         if (mx < this.px || mx >= this.contentX || my < this.listTop || my >= this.listBottom) {
             return null;
@@ -823,7 +894,7 @@ public final class SettingsScreen extends Screen {
     private void revealSelected() {
         float y = 0f;
         for (Row row : this.rows) {
-            if (row.header == null && (row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab == this.selected)) {
+            if (row.header == null && this.isChosen(row)) {
                 float view = this.listBottom - this.listTop;
                 if (y < this.scrollGoal) {
                     this.scrollGoal = Math.max(0f, y - this.headerH);
@@ -843,6 +914,10 @@ public final class SettingsScreen extends Screen {
         this.setSearchFocused(onSearch);
         if (onSearch) {
             return true;
+        }
+        if (this.stats != null && this.stats.contains(mx, my) && !this.close.isMouseOver(event.x(), event.y())) {
+            this.setFocused(null);
+            return this.stats.mouseClicked(mx, my);
         }
         if (this.shelf != null && this.shelf.contains(mx, my) && !this.close.isMouseOver(event.x(), event.y())) {
             this.setFocused(null);
@@ -876,7 +951,9 @@ public final class SettingsScreen extends Screen {
         Row row = this.rowAt(mx, my);
         if (row != null && row.header == null) {
             this.setFocused(null);
-            if (row.shelf) {
+            if (row.stats) {
+                this.openStats();
+            } else if (row.shelf) {
                 this.openShelf();
             } else if (row.modrinth) {
                 this.openModrinth();
@@ -914,6 +991,9 @@ public final class SettingsScreen extends Screen {
         if (mx >= this.px && mx < this.contentX) {
             this.scrollGoal -= (float) scrollY * this.rowH * 1.4f;
             return true;
+        }
+        if (this.stats != null && this.stats.contains(mx, mouseY * this.g)) {
+            return this.stats.mouseScrolled(scrollY);
         }
         if (this.shelf != null && this.shelf.contains(mx, mouseY * this.g)) {
             return this.shelf.mouseScrolled(scrollY);
@@ -965,21 +1045,34 @@ public final class SettingsScreen extends Screen {
                 return true;
             }
         }
+        if (this.stats != null && !this.searchFocused) {
+            // Left and Right switch between the games; Page Up and Down scroll.
+            if (event.isLeft() || event.isRight()) {
+                this.stats.step(event.isLeft() ? -1 : 1);
+                return true;
+            }
+            if (key == InputConstants.KEY_PAGEUP || key == InputConstants.KEY_PAGEDOWN) {
+                this.stats.scrollView(key == InputConstants.KEY_PAGEDOWN ? 1 : -1);
+                return true;
+            }
+        }
         if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
-            // Get more and Browse Modrinth sit above the first mod.
+            // Your stats, Get more and Browse Modrinth sit above the first mod.
             List<Row> stops = this.rows.stream().filter(row -> row.header == null).toList();
             boolean up = key == InputConstants.KEY_UP;
             int at = -1;
             for (int i = 0; i < stops.size(); i++) {
                 Row row = stops.get(i);
-                if (row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab == this.selected) {
+                if (this.isChosen(row)) {
                     at = i;
                     break;
                 }
             }
             if (!stops.isEmpty()) {
                 Row next = stops.get(at < 0 ? 0 : Math.max(0, Math.min(stops.size() - 1, at + (up ? -1 : 1))));
-                if (next.shelf) {
+                if (next.stats) {
+                    this.openStats();
+                } else if (next.shelf) {
                     this.openShelf();
                 } else if (next.modrinth) {
                     this.openModrinth();
