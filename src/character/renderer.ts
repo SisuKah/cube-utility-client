@@ -1,7 +1,7 @@
 import { mat4, normalMatrix, rotateY, scale, translate, type Mat4 } from './math'
 import { buildPlayer, createMatrices, FLOATS_PER_VERTEX, poseMatrices, type PartMatrices, type PlayerGeometry } from './model'
 import type { Pose } from './pose'
-import { link, StageRenderer, type StageState } from './stage'
+import { link, StageRenderer, type HandItem, type StageState } from './stage'
 
 const PLAYER_VERTEX = `
 attribute vec3 aPosition;
@@ -101,8 +101,12 @@ export interface CharacterLook {
   alpha: number
   /** 0–1: a teal hologram instead of its skin. */
   tint: number
-  /** 0–1: how far the pickaxe has appeared in its hand. */
+  /** 0–1: how far the item in its hand has appeared. */
   tool: number
+  /** What it holds: the pickaxe unless said otherwise. */
+  item?: HandItem
+  /** No floor shadow (out in the launcher, where there's no floor under it). */
+  noShadow?: boolean
 }
 
 /** Draws the stage (platform, blocks), the player model and its floor shadow with WebGL. */
@@ -175,7 +179,7 @@ export class CharacterRenderer {
     const m = poseMatrices(pose, mesh.geometry.parts, this.matrices)
     const drawn = Boolean(this.texture) && !look.hidden && look.alpha > 0.01
 
-    if (drawn) {
+    if (drawn && !look.noShadow) {
       // The floor shadow: smaller and fainter the higher the character is.
       const lift = Math.max(0, pose.root.y)
       const near = Math.max(0, 1 - lift / 20)
@@ -249,7 +253,7 @@ export class CharacterRenderer {
       gl.uniformMatrix3fv(this.u.normal, false, normalMatrix(this.normal, model))
       gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_SHORT, item.first * 2)
     }
-    if (look.tool > 0.01 && !fading) this.stage.drawTool(viewProjection, m.rightArm, slim, look.tool)
+    if (look.tool > 0.01 && !fading) this.stage.drawTool(viewProjection, m.rightArm, slim, look.tool, look.item)
   }
 
   dispose(): void {

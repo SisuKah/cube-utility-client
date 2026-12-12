@@ -5,7 +5,33 @@
 export const TILE = 16
 
 /** Tiles in the atlas, left to right. */
-export const BLOCK_TILES = ['stone', 'goldOre', 'diamondOre', 'emeraldOre', 'goldBlock', 'prismarine', 'wood', 'crack1', 'crack2', 'crack3', 'crack4'] as const
+export const BLOCK_TILES = [
+  'stone',
+  'goldOre',
+  'diamondOre',
+  'emeraldOre',
+  'goldBlock',
+  'prismarine',
+  'wood',
+  'crack1',
+  'crack2',
+  'crack3',
+  'crack4',
+  // What he builds and finds over many launches.
+  'planks',
+  'roof',
+  'dirt',
+  'pot',
+  'leaves',
+  'slime',
+  'iron',
+  'lens',
+  'meteorite',
+  'crystal',
+  'moonRock',
+  'alien',
+  'water'
+] as const
 export type BlockTile = (typeof BLOCK_TILES)[number]
 
 /** Blocks the character mines, in turn. */
@@ -110,6 +136,62 @@ function goldBlock(p: Painter, rnd: () => number): void {
   p.set(2, 3, hex('#fff6b8'))
 }
 
+/** Oak planks: four boards with dark seams and a nail or two. */
+function planks(p: Painter, rnd: () => number, base: Rgb): void {
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const seam = y % 4 === 3 ? -34 : 0
+      const joint = (x + (Math.floor(y / 4) % 2) * 8) % 16 === 0 ? -26 : 0
+      p.set(x, y, shade(base, seam + joint + Math.round((rnd() - 0.5) * 16)))
+    }
+  }
+}
+
+/** Speckled: a base colour with lighter and darker flecks. */
+function speckled(p: Painter, rnd: () => number, base: Rgb, spread: number): void {
+  for (let y = 0; y < TILE; y++) {
+    for (let x = 0; x < TILE; x++) {
+      const n = rnd()
+      p.set(x, y, shade(base, n < 0.15 ? -spread : n > 0.85 ? spread : Math.round((n - 0.5) * spread * 0.6)))
+    }
+  }
+}
+
+/** A slime: see-through green with a darker core and a face. */
+function slime(p: Painter, rnd: () => number): void {
+  speckled(p, rnd, hex('#7ed957'), 14)
+  for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) p.set(x, y, shade(hex('#5fb83e'), Math.round((rnd() - 0.5) * 10)))
+  const eye: Rgb = [24, 40, 20]
+  p.set(5, 6, eye)
+  p.set(5, 7, eye)
+  p.set(10, 6, eye)
+  p.set(10, 7, eye)
+  p.set(7, 10, eye)
+  p.set(8, 10, eye)
+}
+
+/** Dark space rock with glowing orange veins. */
+function meteorite(p: Painter, rnd: () => number): void {
+  speckled(p, rnd, hex('#3a3336'), 16)
+  const vein: Rgb = [255, 150, 60]
+  for (const [x, y] of [
+    [2, 3],
+    [3, 4],
+    [4, 4],
+    [5, 5],
+    [9, 9],
+    [10, 10],
+    [11, 10],
+    [12, 11],
+    [6, 12],
+    [7, 11],
+    [12, 3],
+    [11, 4]
+  ]) {
+    p.set(x, y, vein)
+  }
+}
+
 /** A pickaxe handle: brown wood with darker grain along it. */
 function wood(p: Painter, rnd: () => number): void {
   const base = hex('#8a6235')
@@ -201,6 +283,32 @@ export function blockAtlas(): ImageData {
         return prismarine(p, rnd)
       case 'wood':
         return wood(p, rnd)
+      case 'planks':
+        return planks(p, rnd, hex('#b48a52'))
+      case 'roof':
+        return planks(p, rnd, hex('#6b4a2b'))
+      case 'dirt':
+        return speckled(p, rnd, hex('#7a5536'), 18)
+      case 'pot':
+        return speckled(p, rnd, hex('#b6603c'), 10)
+      case 'leaves':
+        return speckled(p, rnd, hex('#3f9a3a'), 26)
+      case 'slime':
+        return slime(p, rnd)
+      case 'iron':
+        return speckled(p, rnd, hex('#c9d0d1'), 12)
+      case 'lens':
+        return speckled(p, rnd, hex('#8fe3f0'), 18)
+      case 'meteorite':
+        return meteorite(p, rnd)
+      case 'crystal':
+        return speckled(p, rnd, hex('#6ff0e0'), 30)
+      case 'moonRock':
+        return speckled(p, rnd, hex('#a9a69c'), 22)
+      case 'alien':
+        return speckled(p, rnd, hex('#a56ae8'), 26)
+      case 'water':
+        return speckled(p, rnd, hex('#4aa3e0'), 14)
       default:
         return crack(p, Number(tile.slice(5)))
     }

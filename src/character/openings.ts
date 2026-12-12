@@ -37,11 +37,19 @@ export function rememberOpening(id: string): void {
   }
 }
 
-/** A scene from `pool`, never the one the stage opened with last time. */
-export function pickOpening(pool: readonly Opening[]): Opening {
+/** A scene from `pool` (more likely by `weights`), never the one the stage opened with last time. */
+export function pickOpening(pool: readonly Opening[], weights?: Partial<Record<Opening, number>>): Opening {
   const last = lastOpening()
   const choices = pool.filter((id) => id !== last)
-  return choices[Math.floor(Math.random() * choices.length)] ?? pool[0] ?? 'wander'
+  if (choices.length === 0) return pool[0] ?? 'wander'
+  const weight = (id: Opening) => Math.max(0, weights?.[id] ?? 1)
+  const total = choices.reduce((sum, id) => sum + weight(id), 0)
+  let r = Math.random() * total
+  for (const id of choices) {
+    r -= weight(id)
+    if (r <= 0) return id
+  }
+  return choices[choices.length - 1]
 }
 
 /**

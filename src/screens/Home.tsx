@@ -89,7 +89,7 @@ function ago(ms: number): string {
 const LINK_BUTTON = 'inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-gold-bright hover:text-[#f1d7a6]'
 
 /** What the character on the stage makes of the launcher's state. */
-function moodOf(phase: Phase): Mood {
+export function moodOf(phase: Phase): Mood {
   switch (phase) {
     case 'updating':
     case 'installing':
@@ -188,7 +188,7 @@ export function Home({ launcher, account, onPlay, onRepair, onRetryUpdate, targe
     }
     if (status) {
       return (
-        <div role="status" className="flex max-w-[460px] items-start gap-2.5 text-sm leading-[22px] text-[#c9d3d2]">
+        <div role="status" data-cuc-target="status" className="flex max-w-[460px] items-start gap-2.5 text-sm leading-[22px] text-[#c9d3d2]">
           <span
             aria-hidden="true"
             className={`mt-[7px] block size-2 shrink-0 rounded-full ${status.blink ? 'animate-blink' : ''}`}
@@ -215,6 +215,7 @@ export function Home({ launcher, account, onPlay, onRepair, onRetryUpdate, targe
         <button
           type="button"
           onClick={onOpenMods}
+          data-cuc-target="status"
           className="inline-flex cursor-pointer items-center gap-2 self-start text-left text-sm font-semibold text-gold-bright hover:text-[#f1d7a6]"
         >
           New in this update: {pack.whatsNew}

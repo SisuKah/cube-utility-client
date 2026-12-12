@@ -52,6 +52,7 @@ export function PlayButton({ phase, percent, onPlay, override, buttonRef, onHove
   return (
     <button
       ref={buttonRef}
+      data-cuc-target="play"
       type="button"
       onClick={override ? override.onClick : onPlay}
       onPointerEnter={() => setPointer(true)}

@@ -1,6 +1,6 @@
 import { Camera, EYE } from './camera'
 import { spawnCue, type CueContext } from './cues'
-import { Director, type Mood, type Vec3 } from './director'
+import { DEPART_SPOT, Director, type Mood, type Vec3 } from './director'
 import { BASE_YAW, EMOTES, ramp, stance, type Cue, type Emote } from './emotes'
 import { transformPoint } from './math'
 import { anchorPoint } from './model'
@@ -9,6 +9,8 @@ import { OPENINGS, rememberOpening } from './openings'
 import { createPose } from './pose'
 import { CharacterRenderer, type CharacterLook } from './renderer'
 import type { StageState } from './stage'
+import { life } from '../life/life'
+import { consumeReturn, onWorld, startSession, world } from '../life/world'
 
 /** How far above the stage the canvas reaches (CSS pixels), so the character can float and fly up. */
 export const EXTRA_TOP = 190
@@ -66,7 +68,18 @@ export class CharacterViewer {
   private pointerMovedAt = -100
   private lastInputAt = performance.now() / 1000
   private hovering = false
-  private readonly stage: StageState = { time: 0, strength: 0, ripple: { x: 0, z: 0, age: -1 }, block: null, orbiters: true }
+  private readonly stage: StageState = {
+    time: 0,
+    strength: 0,
+    ripple: { x: 0, z: 0, age: -1 },
+    block: null,
+    orbiters: true,
+    props: [],
+    hole: { x: 0, z: 0, r: 0 }
+  }
+  /** His note while he's off exploring, and its P.S. */
+  private note: HTMLElement | null = null
+  private readonly unsubscribeWorld: () => void
   private readonly look: CharacterLook = { hidden: false, alpha: 1, tint: 0, tool: 0 }
   /** Dev tools: hold one moment of a move on screen, or turn the character around. */
   private held: { move: Emote; t: number } | null = null
@@ -108,8 +121,11 @@ export class CharacterViewer {
   ) {
     this.renderer = new CharacterRenderer(gl)
     this.mood = mood
-    // Found in the middle of something, before the first frame is drawn.
-    if (!this.still) this.openStage()
+    life.stageMounted = true
+    this.unsubscribeWorld = onWorld(() => this.director.refreshProps())
+    // Found in the middle of something, before the first frame is drawn (with reduced motion it
+    // holds a still pose instead, but a launch still counts, and he may still be off exploring).
+    this.openStage()
     this.fadeHost = canvas.parentElement
     this.clipper = this.fadeHost ? clippingParent(this.fadeHost) : null
     canvas.addEventListener('webglcontextlost', this.onContextLost)
@@ -137,6 +153,7 @@ export class CharacterViewer {
   setSkin(pixels: ImageData, slim: boolean): void {
     this.skin = pixels
     this.slim = slim
+    life.skin = { pixels, slim }
     if (this.contextLost) return
     this.renderer.setSkin(pixels)
     this.draw()
@@ -161,6 +178,11 @@ export class CharacterViewer {
 
   dispose(): void {
     this.disposed = true
+    life.stageMounted = false
+    life.home = null
+    this.unsubscribeWorld()
+    this.director.dispose()
+    this.note?.remove()
     clearTimeout(this.rememberTimer)
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
@@ -225,7 +247,9 @@ export class CharacterViewer {
 
   private openStage(forced?: string): string {
     this.sceneSet = true
-    const scene = this.director.open(this.moodOverride ?? this.mood, forced)
+    // The first time Home opens in this launcher run counts as a launch of his story.
+    const start = forced ? undefined : startSession()
+    const scene = this.director.open(this.moodOverride ?? this.mood, forced, start)
     if (!forced) this.rememberLater(scene)
     return scene
   }
@@ -237,7 +261,10 @@ export class CharacterViewer {
    */
   private rememberLater(scene: string): void {
     clearTimeout(this.rememberTimer)
-    this.rememberTimer = window.setTimeout(() => rememberOpening(scene), 400)
+    this.rememberTimer = window.setTimeout(() => {
+      rememberOpening(scene)
+      consumeReturn()
+    }, 400)
   }
 
   private readonly onPointerMove = (event: PointerEvent) => {
@@ -295,6 +322,9 @@ export class CharacterViewer {
   private input(now: number) {
     const rect = this.canvas.getBoundingClientRect()
     this.updateFade(rect)
+    // Where he hops off into the launcher, and lands again, in window pixels.
+    const [hx, hy] = this.camera.project(DEPART_SPOT.x, 0, DEPART_SPOT.z)
+    life.home = { x: rect.left + hx, y: rect.top + hy }
     const near = this.director.z
     let look: Vec3 | null = null
     let hovering = false
@@ -384,6 +414,12 @@ export class CharacterViewer {
     stage.ripple.z = director.impact.z
     stage.ripple.age = !this.still && rippleAge >= 0 && rippleAge < 2.5 ? rippleAge : -1
     stage.block = this.held || this.still ? null : director.block
+    stage.props = director.platformProps()
+    stage.hole.x = director.hole.x
+    stage.hole.z = director.hole.z
+    stage.hole.r = director.hole.r
+    look.item = director.item
+    this.updateNote()
     this.renderer.render(pose, this.slim, this.camera.viewProjection, this.canvas.width, this.canvas.height, stage, look)
   }
 
@@ -396,6 +432,51 @@ export class CharacterViewer {
     this.camera.resize(rect.width, rect.height, Math.min(EXTRA_TOP, rect.height * 0.4), Math.min(EXTRA_BOTTOM, rect.height * 0.2))
     this.updateFade(rect)
     this.draw()
+  }
+
+  /**
+   * His note on the platform while he's off exploring. Clicking it shows a P.S.; it doesn't
+   * bring him back.
+   */
+  private updateNote(): void {
+    if (!this.director.gone) {
+      this.note?.remove()
+      this.note = null
+      return
+    }
+    if (!this.note) {
+      const w = world()
+      const lines = [
+        'P.S. I took the good pickaxe.',
+        'P.S. Stars are bigger up close.',
+        w.sapling !== null ? 'P.S. Water the plant.' : '',
+        w.hut > 0 ? 'P.S. Don’t touch my hut.' : '',
+        w.pet !== null ? 'P.S. Keep the slime company.' : ''
+      ].filter(Boolean)
+      const note = document.createElement('div')
+      note.className = 'pointer-events-auto absolute left-0 top-0 flex w-[170px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2'
+      const paper = document.createElement('button')
+      paper.type = 'button'
+      paper.className =
+        'cursor-pointer rotate-[-4deg] rounded-[3px] bg-[#f1e6c8] px-3 py-2 text-center text-[13px] leading-snug text-[#3b2f1e] shadow-[0_6px_18px_rgb(0_0_0/0.45)] transition-transform hover:rotate-[-2deg] focus-visible:outline-2 focus-visible:outline-gold-bright'
+      paper.style.fontFamily = '"Segoe Print", "Bradley Hand", "Comic Sans MS", cursive'
+      paper.textContent = 'Gone exploring. Back soon.'
+      const ps = document.createElement('p')
+      ps.className = 'min-h-[18px] text-center text-[12px] text-text-2'
+      ps.setAttribute('aria-live', 'polite')
+      let shown = -1
+      paper.addEventListener('click', () => {
+        shown = (shown + 1) % lines.length
+        ps.textContent = lines[shown] ?? ''
+      })
+      note.append(paper, ps)
+      this.effects.appendChild(note)
+      this.note = note
+    }
+    // Beside the hole he dug, or in the middle when he left through the window.
+    const dug = this.director.hole.r > 0
+    const [x, y] = this.camera.project(dug ? -6 : 0, 0.5, dug ? 9.5 : 9)
+    this.note.style.transform = `translate(${x}px, ${y}px)`
   }
 
   /** How big things are at a point in the scene: CSS pixels per skin pixel, as a factor of the usual size. */
@@ -468,6 +549,7 @@ export class CharacterViewer {
       opening: (id) => {
         this.held = null
         this.effects.replaceChildren()
+        this.note = null
         return this.openStage(id)
       },
       playing: () => this.director.describe(),

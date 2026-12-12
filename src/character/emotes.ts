@@ -9,7 +9,7 @@ export interface Cue {
    * a shock ring or dust where it lands, a beam of light, bits of a block being mined (a burst
    * when it breaks).
    */
-  kind: 'text' | 'heart' | 'knock' | 'spark' | 'puff' | 'ring' | 'dust' | 'beam' | 'bits' | 'burst'
+  kind: 'text' | 'heart' | 'knock' | 'spark' | 'puff' | 'ring' | 'dust' | 'beam' | 'bits' | 'burst' | 'drop'
   text?: string
   from: CueAnchor
 }

@@ -1,4 +1,6 @@
 import { FileText, FolderOpen, LogOut, Wrench } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { resetWorld } from '../life/world'
 import { config } from '../config'
 import { Switch } from '../components/Switch'
 import { inApp, launcher } from '../native'
@@ -113,6 +115,36 @@ export function Settings({ settings, maxMemoryGb, onChange, account, pack, onRep
         <p className="mt-1.5 select-text text-[13px] leading-5 text-text-2">{versions.join(' · ')}</p>
         <p className="mt-1.5 text-xs leading-[18px] text-text-3">{config.disclaimer}</p>
       </section>
+      <StartOver />
+    </div>
+  )
+}
+
+/**
+ * A quiet way to start the character's story over: what he built, the marks he left on the
+ * launcher, his time away. Asks once more before it does.
+ */
+function StartOver() {
+  const [step, setStep] = useState<'idle' | 'sure' | 'done'>('idle')
+  useEffect(() => {
+    if (step === 'idle') return
+    const timer = setTimeout(() => setStep('idle'), step === 'sure' ? 4000 : 2500)
+    return () => clearTimeout(timer)
+  }, [step])
+  return (
+    <div className="flex justify-end px-1">
+      <button
+        type="button"
+        onClick={() => {
+          if (step === 'sure') {
+            resetWorld()
+            setStep('done')
+          } else if (step === 'idle') setStep('sure')
+        }}
+        className={`cursor-pointer text-xs ${step === 'sure' ? 'font-semibold text-gold-bright' : 'text-text-3 hover:text-text-2'} focus-visible:outline-2 focus-visible:outline-gold-bright`}
+      >
+        {step === 'sure' ? 'Sure? Everything he built goes.' : step === 'done' ? 'His story starts over.' : 'Start his story over'}
+      </button>
     </div>
   )
 }

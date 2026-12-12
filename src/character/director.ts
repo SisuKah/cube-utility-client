@@ -15,7 +15,12 @@ import {
   type Opening
 } from './openings'
 import { createPose, PART_NAMES, type Pose } from './pose'
-import type { StageBlock } from './stage'
+import type { HandItem, StageBlock, StageProp } from './stage'
+import { life, type Return, type Trip } from '../life/life'
+import { LIFE_MOVES } from '../life/moves'
+import { slimeProp, WORK_SPOTS, worldProps } from '../life/props'
+import { daypart, OPENING_WEIGHTS, pickTrip, TRIP_CHANCE } from '../life/routine'
+import { changeWorld, HUT_PIECES, mayEscape, TELESCOPE_PIECES, world, type EscapeWay, type SessionStart, type Souvenir } from '../life/world'
 
 /** What the launcher is doing, as far as the character cares. */
 export type Mood = 'idle' | 'busy' | 'launching' | 'playing' | 'error'
@@ -54,6 +59,11 @@ const SIT_AFTER = 75
 const DOZE_AFTER = 20
 /** Where the character sits down, legs stretched out in front: toward the back, so its feet stay on the platform. */
 const SIT_Z = -3
+/** Where he hops off the platform into the launcher, and lands again. */
+export const DEPART_SPOT = { x: -6.5, z: 8.5 }
+/** Where he digs his way out. */
+export const DIG_SPOT = { x: 2, z: 3.5 }
+const DIG_HOLE = 4.2
 
 type Next = (now: number) => void
 
@@ -65,6 +75,10 @@ type Act =
   | { kind: 'mine'; start: number; swings: number; stopping: number | null }
   | { kind: 'sit'; start: number; standing: number | null; dozed: boolean }
   | { kind: 'away' }
+  /** Out roaming the launcher: the overlay draws him meanwhile. */
+  | { kind: 'out' }
+  /** Off exploring, for a launch or two: not here at all. */
+  | { kind: 'gone' }
 
 const between = (min: number, max: number) => min + Math.random() * (max - min)
 
@@ -169,10 +183,58 @@ export class Director {
   private readonly queue: Cue[] = []
   /** The scene the stage opened with, and the still pose for reduced motion. */
   opening = ''
+  /** What he holds (the pickaxe while mining), and what stands on the platform. */
+  item: HandItem = 'pickaxe'
+  private holding: HandItem | null = null
+  private props: StageProp[] = []
+  private readonly stageProps: StageProp[] = []
+  /** A hole dug through the platform (radius 0: none). */
+  readonly hole = { x: DIG_SPOT.x, z: DIG_SPOT.z, r: 0 }
+  /** A souvenir he's still carrying, not on the platform yet. */
+  private carrying: Souvenir | null = null
+  private pet: { x: number; z: number; y: number; squash: number; yaw: number; from: [number, number]; to: [number, number]; hop: number; next: number } | null = null
+  /** This launch: when he may go on a trip next, and when he'll run away (if he will). */
+  private tripAt = 20
+  private escapeAt: number | null = null
+  private readonly unsubscribe: () => void
   private still: { x: number; z: number; yaw: number; pose: (p: Pose) => void } | null = null
 
   constructor() {
     this.act = { kind: 'idle', until: between(1.4, 2.6) }
+    this.unsubscribe = life.on((event) => {
+      if (event.kind === 'back') this.arrive(event.how)
+    })
+    this.refreshProps()
+  }
+
+  dispose(): void {
+    this.unsubscribe()
+  }
+
+  /** What's on the platform, rebuilt when the world changes. */
+  refreshProps(): void {
+    this.props = worldProps(world(), Date.now(), this.carrying)
+    const away = world().away
+    if (away?.how === 'dig' && this.act.kind === 'gone') this.hole.r = DIG_HOLE
+  }
+
+  /** Everything standing on the platform this frame, the pet included. */
+  platformProps(): readonly StageProp[] {
+    this.stageProps.length = 0
+    for (const prop of this.props) this.stageProps.push(prop)
+    const pet = this.pet
+    if (pet) this.stageProps.push(slimeProp(pet.x, pet.z, pet.y, pet.squash, pet.yaw))
+    return this.stageProps
+  }
+
+  /** Off exploring (the stage shows his note instead). */
+  get gone(): boolean {
+    return this.act.kind === 'gone'
+  }
+
+  /** Out in the launcher right now. */
+  get roaming(): boolean {
+    return this.act.kind === 'out'
   }
 
   /**
@@ -181,8 +243,15 @@ export class Director {
    * comes first: downloads open on mining, an error on a facepalm. `forced` picks a scene (dev
    * tools). Returns the scene, for the viewer to remember once the stage has really appeared.
    */
-  open(mood: Mood, forced?: string): string {
+  open(mood: Mood, forced?: string, start?: SessionStart): string {
     const now = this.time
+    const w = world()
+    this.carrying = start?.returned ?? null
+    this.hole.r = 0
+    this.tripAt = now + between(18, 40)
+    this.escapeAt = !forced && mayEscape(w) && Math.random() < 0.07 ? now + between(25, 80) : null
+    this.setUpPet(Boolean(start && start.session >= 5 && w.pet === null && Math.random() < 0.3))
+    this.refreshProps()
     this.mood = mood
     this.greeted = false
     this.block = null
@@ -196,7 +265,16 @@ export class Director {
     this.blendStart = -1
     this.attention = 0
     let scene: string
-    if (forced && isOpening(forced)) {
+    if (!forced && w.away) {
+      // Still off exploring: an empty platform, the hole or crack he left, his note.
+      scene = 'gone'
+      this.setAct({ kind: 'gone' }, now, false)
+      this.hidden = true
+      if (w.away.how === 'dig') this.hole.r = DIG_HOLE
+    } else if (!forced && this.carrying) {
+      scene = 'back'
+      this.comeBack(start?.way ?? 'window', now)
+    } else if (forced && isOpening(forced)) {
       scene = forced
       this.openScene(forced, now)
     } else if (mood === 'busy') {
@@ -218,7 +296,7 @@ export class Director {
       this.setAct({ kind: 'away' }, now, false)
       this.hidden = true
     } else {
-      const pick = pickOpening(OPENINGS)
+      const pick = pickOpening(OPENINGS, OPENING_WEIGHTS[daypart()])
       scene = pick
       this.openScene(pick, now)
     }
@@ -367,6 +445,10 @@ export class Director {
    * stargazing, standing somewhere, taking in the view, dozing), not the same as last time.
    */
   stand(): void {
+    if (this.act.kind === 'gone') {
+      this.hidden = true
+      return
+    }
     this.still ??= this.stillScene()
     const s = this.still
     stance(0, this.pose, s.yaw)
@@ -420,7 +502,7 @@ export class Director {
   click(): void {
     const now = this.time
     const act = this.act
-    if (act.kind === 'away' || this.mood === 'launching' || (act.kind === 'move' && act.move.id === 'beamIn')) return
+    if (act.kind === 'away' || act.kind === 'out' || act.kind === 'gone' || this.mood === 'launching' || (act.kind === 'move' && act.move.id === 'beamIn')) return
     if (act.kind === 'sit') {
       if (act.standing === null) this.wake(now)
       return
@@ -469,7 +551,31 @@ export class Director {
       case 'back':
         if (this.act.kind === 'away') this.beamIn(now, (t) => this.idle(t))
         return true
+      case 'build':
+        changeWorld((w) => void (w.builtIn = w.sessions - 1))
+        this.build(now)
+        return true
+      case 'water':
+        this.waterPlant(now)
+        return true
+      case 'plant':
+        this.plantSeed(now)
+        return true
+      case 'pat':
+        this.patPet(now)
+        return true
+      case 'jacks':
+        this.play(LIFE_MOVES.jacks, now, (t) => this.idle(t))
+        return true
+      case 'telescope':
+        this.useTelescope(now)
+        return true
+      case 'escape:window':
+      case 'escape:dig':
+        this.escape(name === 'escape:dig' ? 'dig' : 'window', now)
+        return true
       default:
+        if (name.startsWith('trip:')) return this.goOnTrip(name.slice(5) as Trip, now)
         return this.playId(name)
     }
   }
@@ -477,6 +583,8 @@ export class Director {
   private onMood(mood: Mood, now: number): void {
     const was = this.mood
     this.mood = mood
+    // Out in the launcher, the overlay brings him back for it; off exploring, it happens without him.
+    if (this.act.kind === 'out' || this.act.kind === 'gone') return
     if (mood === 'launching') {
       if (this.act.kind !== 'away' && !this.playing('launch')) {
         this.stopMining(now)
@@ -619,11 +727,289 @@ export class Director {
       this.play(EMOTES.find((e) => e.id === 'wave') ?? MOVES.hop, now, (t) => this.idle(t))
       return
     }
+    if (this.lifeActivity(now)) return
     const r = Math.random()
     if (r < 0.46) this.wander(now)
     else if (r < 0.82) this.emote(now)
     else if (r < 0.93) this.play(MOVES.float, now, (t) => this.idle(t))
     else this.idle(now, between(3, 5))
+  }
+
+  // ---------------------------------------------------------------- his own life
+
+  /** Something of his own to do: build, water, plant, the pet, a trip, running away. */
+  private lifeActivity(now: number): boolean {
+    const w = world()
+    const part = daypart()
+    if (this.escapeAt !== null && now >= this.escapeAt && mayEscape(w)) {
+      this.escapeAt = null
+      this.escape(life.stageMounted && Math.random() < 0.6 ? 'window' : 'dig', now)
+      return true
+    }
+    if (w.sessions >= 2 && w.builtIn !== w.sessions && (w.hut < HUT_PIECES || w.telescope < TELESCOPE_PIECES)) {
+      this.build(now)
+      return true
+    }
+    if (w.sapling === null && w.sessions >= 3) {
+      this.plantSeed(now)
+      return true
+    }
+    const today = new Date().toDateString()
+    if (part === 'morning' && w.sapling !== null && (w.watered === null || new Date(w.watered).toDateString() !== today)) {
+      this.waterPlant(now)
+      return true
+    }
+    if (now >= this.tripAt && Math.random() < TRIP_CHANCE[part]) {
+      this.tripAt = now + between(40, 90)
+      if (this.goOnTrip(pickTrip(part, w), now)) return true
+    }
+    const r = Math.random()
+    if (part === 'night' && w.telescope >= TELESCOPE_PIECES && r < 0.3) {
+      this.useTelescope(now)
+      return true
+    }
+    if (part === 'morning' && r < 0.2) {
+      this.play(LIFE_MOVES.jacks, now, (t) => this.idle(t))
+      return true
+    }
+    if (this.pet && r > 0.82) {
+      this.patPet(now)
+      return true
+    }
+    return false
+  }
+
+  /** Walks to `spot`, turns to `yaw`, holds `item`, then plays `move`; `at` runs partway. */
+  private chore(spot: { x: number; z: number; yaw: number }, item: HandItem | null, move: Emote, now: number, at?: { t: number; run: () => void }): void {
+    this.walkTo(
+      spot.x,
+      spot.z,
+      now,
+      (t) => {
+        this.yaw = spot.yaw
+        this.holding = item
+        if (item) this.item = item
+        // A placed block lands with a ring.
+        const timed: Emote =
+          at && move === LIFE_MOVES.place ? { ...move, cues: [...(move.cues ?? []), { at: at.t, kind: 'ring', from: 'rightHand' }], pose: move.pose } : move
+        this.play(timed, t, (u) => {
+          this.holding = null
+          this.idle(u)
+        })
+        if (at) this.later.push({ at: t + at.t, run: at.run })
+      },
+      WALK_RADIUS + 2
+    )
+  }
+
+  /** Things to do at a set time (a block placed partway through a move). */
+  private readonly later: { at: number; run: () => void }[] = []
+
+  private build(now: number): void {
+    const w = world()
+    const hut = w.hut < HUT_PIECES
+    this.chore(hut ? WORK_SPOTS.hut : WORK_SPOTS.telescope, 'block', LIFE_MOVES.place, now, {
+      t: 0.62,
+      run: () =>
+        changeWorld((next) => {
+          if (next.builtIn === next.sessions) return
+          if (next.hut < HUT_PIECES) next.hut++
+          else if (next.telescope < TELESCOPE_PIECES) next.telescope++
+          next.builtIn = next.sessions
+        })
+    })
+  }
+
+  private plantSeed(now: number): void {
+    this.chore(WORK_SPOTS.pot, null, LIFE_MOVES.plant, now, { t: 1.2, run: () => changeWorld((w) => void (w.sapling ??= Date.now())) })
+  }
+
+  private waterPlant(now: number): void {
+    this.chore(WORK_SPOTS.pot, 'can', LIFE_MOVES.water, now, { t: 2.4, run: () => changeWorld((w) => void (w.watered = Date.now())) })
+  }
+
+  private useTelescope(now: number): void {
+    this.chore(WORK_SPOTS.telescope, null, LIFE_MOVES.peer, now)
+  }
+
+  private patPet(now: number): void {
+    const pet = this.pet
+    if (!pet) return
+    const yaw = Math.atan2(pet.x - this.x, pet.z - this.z)
+    const x = pet.x - Math.sin(yaw) * 6
+    const z = pet.z - Math.cos(yaw) * 6
+    this.chore({ x, z, yaw }, null, LIFE_MOVES.pat, now, { t: 1.0, run: () => this.petHop(3) })
+  }
+
+  /** Off into the launcher: walks to the front edge, hops off, and the overlay takes him. */
+  private goOnTrip(trip: Trip, now: number): boolean {
+    if (!life.stageMounted || !life.home) return false
+    this.walkTo(DEPART_SPOT.x, DEPART_SPOT.z, now, (t) => {
+      this.yaw = -0.5
+      this.play(LIFE_MOVES.hopOff, t, (u) => {
+        this.setAct({ kind: 'out' }, u, false)
+        this.hidden = true
+        // Nobody out there to take him (no overlay): he's simply back.
+        if (!life.depart(trip)) this.arrive('walk')
+      })
+    }, WALK_RADIUS + 2)
+    return true
+  }
+
+  /** Back from the launcher (or blasted off from it, or broke out of it). */
+  arrive(how: Return): void {
+    const now = this.time
+    if (this.act.kind !== 'out') return
+    if (how === 'escaped') {
+      this.leave('window')
+      return
+    }
+    if (how === 'launch') {
+      this.setAct({ kind: 'away' }, now, false)
+      this.hidden = true
+      if (this.mood !== 'launching') this.beamIn(now, (t) => this.react(this.mood, 'launching', t))
+      return
+    }
+    this.hidden = false
+    this.x = DEPART_SPOT.x
+    this.z = DEPART_SPOT.z
+    this.yaw = 0.3
+    this.blendStart = -1
+    this.setAct({ kind: 'move', move: LIFE_MOVES.dropIn, start: now, cue: 0, then: (t) => (this.mood === 'idle' ? this.idle(t) : this.react(this.mood, 'idle', t)) }, now, false)
+  }
+
+  /** Runs away: out through the window's edge (the overlay), or digging through the platform. */
+  private escape(way: EscapeWay, now: number): void {
+    if (way === 'window' && this.goOnTrip('escape', now)) return
+    this.walkTo(DIG_SPOT.x, DIG_SPOT.z - 0.01, now, (t) => {
+      this.yaw = 0.2
+      this.holding = 'pickaxe'
+      this.item = 'pickaxe'
+      this.play(LIFE_MOVES.digDown, t, () => {
+        this.holding = null
+        this.leave('dig')
+      })
+    })
+  }
+
+  /** Gone exploring: remembered, so he's still gone next launch. */
+  private leave(how: EscapeWay): void {
+    this.setAct({ kind: 'gone' }, this.time, false)
+    this.hidden = true
+    changeWorld((w) => void (w.away = { at: Date.now(), session: w.sessions, how }))
+    if (how === 'dig') this.hole.r = DIG_HOLE
+  }
+
+  /** Back from exploring, with a souvenir: out of the hole, or dropping in from the sky. */
+  private comeBack(way: EscapeWay, now: number): void {
+    const souvenir = this.carrying
+    const place: Next = (t) => {
+      if (!souvenir) return this.idle(t)
+      this.chore({ x: -6.8, z: 4.6, yaw: -1.9 }, souvenir as HandItem, LIFE_MOVES.place, t, {
+        t: 0.62,
+        run: () => {
+          this.carrying = null
+          this.refreshProps()
+        }
+      })
+    }
+    this.holding = souvenir as HandItem | null
+    if (souvenir) this.item = souvenir as HandItem
+    this.hidden = false
+    if (way === 'dig') {
+      this.x = DIG_SPOT.x
+      this.z = DIG_SPOT.z
+      this.yaw = 0.2
+      this.hole.r = DIG_HOLE
+      this.setAct({ kind: 'move', move: LIFE_MOVES.climbOut, start: now, cue: 0, then: place }, now, false)
+    } else {
+      this.x = 0
+      this.z = 2
+      this.yaw = 0
+      this.setAct({ kind: 'move', move: LIFE_MOVES.dropIn, start: now, cue: 0, then: place }, now, false)
+    }
+  }
+
+  // ---------------------------------------------------------------- the pet
+
+  private setUpPet(joinsNow: boolean): void {
+    if (joinsNow) changeWorld((w) => void (w.pet ??= Date.now()))
+    if (world().pet === null) {
+      this.pet = null
+      return
+    }
+    // A new pet hops in from the edge; one that's been here a while is already about.
+    const x = joinsNow ? 14 : between(-5, 5)
+    const z = joinsNow ? 4 : between(2, 6)
+    this.pet = { x, z, y: 0, squash: 0, yaw: 0, from: [x, z], to: [x, z], hop: -1, next: this.time + (joinsNow ? 1.5 : between(1, 3)) }
+    if (joinsNow) this.later.push({ at: this.time + 2.6, run: () => this.queue.push({ at: 0, kind: 'text', text: 'a friend!', from: 'head' }) })
+  }
+
+  /** The pet hops toward the character (or around, while he's away). */
+  private stepPet(now: number, dt: number): void {
+    const pet = this.pet
+    if (!pet) return
+    pet.squash = damp(pet.squash, 0, 12, dt)
+    if (pet.hop >= 0) {
+      const k = Math.min(1, (now - pet.hop) / 0.45)
+      pet.x = pet.from[0] + (pet.to[0] - pet.from[0]) * k
+      pet.z = pet.from[1] + (pet.to[1] - pet.from[1]) * k
+      pet.y = 3.2 * 4 * k * (1 - k)
+      if (k >= 1) {
+        pet.hop = -1
+        pet.y = 0
+        pet.squash = 0.35
+      }
+      return
+    }
+    if (now < pet.next) return
+    const here = !this.hidden && this.act.kind !== 'gone'
+    let tx: number
+    let tz: number
+    if (here) {
+      const side = pet.x < this.x ? -1 : 1
+      tx = this.x + side * 6.5
+      tz = this.z + between(-2, 2.5)
+    } else {
+      tx = between(-4, 4)
+      tz = between(3, 7)
+    }
+    const r = Math.hypot(tx, tz)
+    if (r > 10.5) {
+      tx *= 10.5 / r
+      tz *= 10.5 / r
+    }
+    // One hop at a time, a few skin pixels each.
+    const dx = tx - pet.x
+    const dz = tz - pet.z
+    const d = Math.hypot(dx, dz)
+    if (d < 1) {
+      pet.next = now + between(1.5, 4)
+      return
+    }
+    const step = Math.min(d, 3.4)
+    pet.from = [pet.x, pet.z]
+    pet.to = [pet.x + (dx / d) * step, pet.z + (dz / d) * step]
+    pet.yaw = Math.atan2(dx, dz)
+    pet.hop = now
+    pet.next = now + (here ? between(0.6, 1.4) : between(2.5, 5))
+  }
+
+  /** The pet jumps for joy. */
+  private petHop(times: number): void {
+    const pet = this.pet
+    if (!pet) return
+    for (let i = 0; i < times; i++) {
+      this.later.push({
+        at: this.time + i * 0.5,
+        run: () => {
+          if (!this.pet) return
+          this.pet.from = [this.pet.x, this.pet.z]
+          this.pet.to = [this.pet.x, this.pet.z]
+          this.pet.hop = this.time
+        }
+      })
+    }
   }
 
   private goAway(now: number): void {
@@ -824,8 +1210,18 @@ export class Director {
         break
       }
       case 'away':
+      case 'out':
+      case 'gone':
         break
     }
+    // Things set to happen at a time.
+    for (let i = this.later.length - 1; i >= 0; i--) {
+      if (this.later[i].at <= now) this.later.splice(i, 1)[0].run()
+    }
+    this.stepPet(now, dt)
+    // The hole: dug open while digging out, closing up when he climbs back.
+    if (act.kind === 'move' && act.move.id === 'digDown') this.hole.r = DIG_HOLE * ramp(now - act.start, 0.4, 3.3)
+    else if (act.kind === 'move' && act.move.id === 'climbOut') this.hole.r = DIG_HOLE * (1 - ramp(now - act.start, 0.9, 1.8))
     // Emotes turn toward the viewer from the facing they find, so keep it the short way round.
     this.yaw = wrapAngle(this.yaw)
     this.restYaw = wrapAngle(this.restYaw)
@@ -891,7 +1287,8 @@ export class Director {
     let attention = 0
     this.alpha = 1
     this.tint = 0
-    this.tool = damp(this.tool, act.kind === 'mine' ? 1 : 0, act.kind === 'mine' ? 6 : 10, dt)
+    if (act.kind === 'mine') this.item = 'pickaxe'
+    this.tool = damp(this.tool, act.kind === 'mine' || this.holding ? 1 : 0, act.kind === 'mine' ? 6 : 10, dt)
     switch (act.kind) {
       case 'idle':
         attention = 1
@@ -936,8 +1333,14 @@ export class Director {
         break
       }
       case 'away':
+      case 'out':
+      case 'gone':
         this.hidden = true
         break
+    }
+    if (this.holding) {
+      this.item = this.holding
+      this.tool = damp(this.tool, 1, 8, dt)
     }
 
     p.root.x += this.x
