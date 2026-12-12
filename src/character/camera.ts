@@ -9,8 +9,9 @@ const TARGET: readonly [number, number, number] = [0, 16.6, 0]
 
 /**
  * The stage's camera. The stage (the part of the page the character stands in) gets the same
- * framing at any size; the canvas may reach `extraTop` CSS pixels above it, so the character can
- * float and fly up without being cut off at the stage's edge.
+ * framing at any size; the canvas may reach `extraTop` CSS pixels above it and `extraBottom`
+ * below it, so the character can float and fly up, or dangle its legs over the platform's edge,
+ * without being cut off at the stage's edges.
  */
 export class Camera {
   readonly viewProjection = mat4()
@@ -44,16 +45,16 @@ export class Camera {
     this.up = [b1 * s2 - b2 * s1, b2 * s0 - b0 * s2, b0 * s1 - b1 * s0]
   }
 
-  /** The canvas is `width` × `height` CSS pixels, of which the top `extraTop` are above the stage. */
-  resize(width: number, height: number, extraTop: number): void {
+  /** The canvas is `width` × `height` CSS pixels: `extraTop` of them above the stage, `extraBottom` below it. */
+  resize(width: number, height: number, extraTop: number, extraBottom = 0): void {
     this.cssWidth = width
     this.cssHeight = height
-    const stageHeight = Math.max(1, height - extraTop)
+    const stageHeight = Math.max(1, height - extraTop - extraBottom)
     const halfHeight = NEAR * Math.tan(FOV / 2)
     const halfWidth = (halfHeight * width) / stageHeight
     this.left = -halfWidth
     this.right = halfWidth
-    this.bottom = -halfHeight
+    this.bottom = -halfHeight - (2 * halfHeight * extraBottom) / stageHeight
     this.top = halfHeight + (2 * halfHeight * extraTop) / stageHeight
     frustum(this.projection, this.left, this.right, this.bottom, this.top, NEAR, FAR)
     multiply(this.viewProjection, this.projection, this.view)

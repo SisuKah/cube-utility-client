@@ -283,6 +283,31 @@ export const MOVES = {
       { at: 0.86, kind: 'ring', from: 'feet' }
     ]
   },
+  stretch: {
+    id: 'stretch',
+    name: 'Stretch',
+    duration: 3.4,
+    pose(t, p) {
+      face(p, 0.5 * env(t, 0, 0.3, 3.0, 3.4))
+      // Arms right up, on tiptoe, looking up.
+      const up = env(t, 0.1, 0.6, 2.4, 2.9)
+      p.rightArm.rz -= 2.75 * up
+      p.leftArm.rz += 2.75 * up
+      p.rightArm.rx -= 0.15 * up
+      p.leftArm.rx -= 0.15 * up
+      p.root.y += 0.8 * up
+      p.head.rx -= 0.3 * up
+      // A lean to one side and the other.
+      const lean = Math.sin(((t - 0.7) / 1.6) * TAU) * env(t, 0.6, 0.9, 2.1, 2.4)
+      p.torso.rz += 0.22 * lean
+      p.head.rz += 0.1 * lean
+      // Shaking the arms out at the end.
+      const shake = env(t, 2.7, 2.8, 3.1, 3.3) * Math.sin(t * 40)
+      p.rightArm.rz += 0.08 * shake
+      p.leftArm.rz -= 0.08 * shake
+    },
+    cues: [{ at: 1.4, kind: 'text', text: '*yawn*', from: 'head' }]
+  },
   wake: {
     id: 'wake',
     name: 'Wake up',

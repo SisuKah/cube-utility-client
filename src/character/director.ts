@@ -2,6 +2,18 @@ import { BITS, ORES, type Ore } from './blocks'
 import { BASE_YAW, EMOTES, lerp, ramp, smooth, stance, type Cue, type Emote } from './emotes'
 import { angleDelta, damp, dampAngle, wrapAngle } from './math'
 import { MINE_IMPACT, MINE_SWING, MOVES, STRIDE, aimAngles, mineCycle, sitPose, walkCycle } from './moves'
+import {
+  dozeOff,
+  edgeSit,
+  gaze,
+  isOpening,
+  OPENING_EMOTES,
+  OPENINGS,
+  pickOpening,
+  stargaze,
+  STILL_OPENINGS,
+  type Opening
+} from './openings'
 import { createPose, PART_NAMES, type Pose } from './pose'
 import type { StageBlock } from './stage'
 
@@ -46,7 +58,8 @@ const SIT_Z = -3
 type Next = (now: number) => void
 
 type Act =
-  | { kind: 'idle'; until: number }
+  /** `hold`: an opening scene's standing around, which keeps its facing for a while. */
+  | { kind: 'idle'; until: number; hold?: boolean }
   | { kind: 'walk'; x: number; z: number; then: Next | null }
   | { kind: 'move'; move: Emote; start: number; cue: number; then: Next | null }
   | { kind: 'mine'; start: number; swings: number; stopping: number | null }
@@ -154,9 +167,168 @@ export class Director {
   /** Where and when something last landed on the platform, for the ripple. */
   readonly impact = { x: 0, z: 0, at: -100 }
   private readonly queue: Cue[] = []
+  /** The scene the stage opened with, and the still pose for reduced motion. */
+  opening = ''
+  private still: { x: number; z: number; yaw: number; pose: (p: Pose) => void } | null = null
 
   constructor() {
     this.act = { kind: 'idle', until: between(1.4, 2.6) }
+  }
+
+  /**
+   * Starts the stage: the character is found in the middle of something (see openings.ts),
+   * somewhere on the platform, never the same scene as last time. What the launcher is doing
+   * comes first: downloads open on mining, an error on a facepalm. `forced` picks a scene (dev
+   * tools). Returns the scene, for the viewer to remember once the stage has really appeared.
+   */
+  open(mood: Mood, forced?: string): string {
+    const now = this.time
+    this.mood = mood
+    this.greeted = false
+    this.block = null
+    this.blockGone = null
+    this.tool = 0
+    this.hidden = false
+    this.alpha = 1
+    this.tint = 0
+    this.speed = 0
+    this.walkAmount = 0
+    this.blendStart = -1
+    this.attention = 0
+    let scene: string
+    if (forced && isOpening(forced)) {
+      scene = forced
+      this.openScene(forced, now)
+    } else if (mood === 'busy') {
+      scene = 'mine'
+      this.openMining(now)
+    } else if (mood === 'error') {
+      scene = 'facepalm'
+      this.spot(5)
+      this.yaw = BASE_YAW + between(-0.4, 0.4)
+      this.playFrom(EMOTES.find((e) => e.id === 'facepalm') ?? MOVES.hey, now, 0.35, (t) => this.idle(t))
+    } else if (mood === 'playing') {
+      scene = 'sit'
+      this.x = between(-5, 5)
+      this.z = SIT_Z
+      this.yaw = 0.15
+      this.setAct({ kind: 'sit', start: now - 1, standing: null, dozed: false }, now, false)
+    } else if (mood === 'launching') {
+      scene = 'away'
+      this.setAct({ kind: 'away' }, now, false)
+      this.hidden = true
+    } else {
+      const pick = pickOpening(OPENINGS)
+      scene = pick
+      this.openScene(pick, now)
+    }
+    this.opening = scene
+    this.restYaw = this.yaw
+    // Posed right away, so not even the first frame shows it standing in the middle.
+    this.compose(now, 0, { look: null, hovering: false, play: null, viewer: [0, 27, 84], mood, idleFor: 0 })
+    return scene
+  }
+
+  /** A random spot within `radius` of the middle. */
+  private spot(radius: number): void {
+    const angle = Math.random() * Math.PI * 2
+    const r = Math.sqrt(Math.random()) * radius
+    this.x = Math.sin(angle) * r
+    this.z = Math.cos(angle) * r
+  }
+
+  /** Plays a move from `offset` seconds in, as if it had been going on already. */
+  private playFrom(move: Emote, now: number, offset: number, then: Next | null): void {
+    const cues = move.cues ?? []
+    let cue = 0
+    while (cue < cues.length && cues[cue].at < offset) cue++
+    this.setAct({ kind: 'move', move, start: now - offset, cue, then }, now, false)
+  }
+
+  private openScene(scene: Opening, now: number): void {
+    const done: Next = (t) => this.idle(t)
+    switch (scene) {
+      case 'edge': {
+        // On the left or right edge, facing out and a little toward the viewer, legs over the side.
+        const side = Math.random() < 0.5 ? -1 : 1
+        this.yaw = side * between(1.15, 1.35)
+        this.x = Math.sin(this.yaw) * 10.5
+        this.z = Math.cos(this.yaw) * 10.5
+        this.playFrom(edgeSit(between(6, 10)), now, between(0, 2), done)
+        return
+      }
+      case 'stargaze': {
+        // Lying across the middle: the body is longer than the platform is wide, so centred.
+        const side = Math.random() < 0.5 ? 1 : -1
+        this.x = side * between(0.5, 1.5)
+        this.z = between(-4, -1)
+        this.yaw = between(-0.25, 0.25)
+        this.playFrom(stargaze(between(6, 9), side), now, between(0, 2), done)
+        return
+      }
+      case 'wander':
+        // Somewhere on the platform, facing any which way, looking at something out there.
+        this.spot(WALK_RADIUS)
+        this.yaw = between(-Math.PI, Math.PI)
+        this.glance = [this.x + Math.sin(this.yaw) * 40, 24 + between(-4, 18), this.z + Math.cos(this.yaw) * 40]
+        this.nextGlance = now + between(2, 3.5)
+        this.setAct({ kind: 'idle', until: now + between(3.5, 6), hold: true }, now, false)
+        return
+      case 'float':
+        this.spot(5)
+        this.yaw = BASE_YAW + between(-0.8, 0.8)
+        this.playFrom(MOVES.float, now, between(2.0, 3.2), done)
+        return
+      case 'stretch':
+        this.spot(6)
+        this.yaw = BASE_YAW + between(-0.5, 0.5)
+        this.playFrom(MOVES.stretch, now, between(0.6, 1.0), done)
+        return
+      case 'emote': {
+        const id = OPENING_EMOTES[Math.floor(Math.random() * OPENING_EMOTES.length)]
+        const emote = EMOTES.find((e) => e.id === id) ?? MOVES.stretch
+        this.spot(5)
+        this.yaw = BASE_YAW + between(-0.4, 0.4)
+        this.lastEmote = emote
+        this.playFrom(emote, now, emote.duration * between(0.25, 0.45), done)
+        return
+      }
+      case 'doze':
+        this.x = between(-4, 4)
+        this.z = SIT_Z
+        this.yaw = 0.15
+        this.playFrom(dozeOff(between(4.5, 7)), now, between(0, 1.5), done)
+        return
+      case 'gaze':
+        // Near the back right, back half to the viewer, looking out at the planet.
+        this.x = between(2, 6)
+        this.z = between(-6, -3)
+        this.yaw = between(2.3, 2.8)
+        this.playFrom(gaze(between(5, 8)), now, between(0, 1), done)
+        return
+    }
+  }
+
+  /** Opening while mods download: already at it, block half cracked, pickaxe in hand. */
+  private openMining(now: number): void {
+    this.x = MINE_SPOT.x
+    this.z = MINE_SPOT.z
+    this.yaw = MINE_SPOT.yaw
+    const start = now - between(0.5, 2)
+    const phase = (now - start - 0.35) / MINE_SWING
+    this.setAct({ kind: 'mine', start, swings: Math.max(0, Math.floor(phase - MINE_IMPACT) + 1), stopping: null }, now, false)
+    this.ore = Math.floor(Math.random() * ORES.length)
+    this.placeBlock(now)
+    // Already there, not popping in.
+    this.queue.length = 0
+    this.blockBorn = now - 1
+    this.impact.at = -100
+    this.hits = Math.floor(between(0, 4))
+    if (this.block) {
+      this.block.grow = 1
+      this.block.crack = Math.min(4, Math.ceil((this.hits / HITS_PER_BLOCK) * 4))
+    }
+    this.tool = 1
   }
 
   /** The director's clock, in seconds. */
@@ -185,12 +357,56 @@ export class Director {
     return out
   }
 
-  /** Standing still, for reduced motion. */
+  /** The still scene for reduced motion has been picked. */
+  get holdsStill(): boolean {
+    return this.still !== null
+  }
+
+  /**
+   * Holding still, for reduced motion: one of the opening scenes, frozen (sitting on the edge,
+   * stargazing, standing somewhere, taking in the view, dozing), not the same as last time.
+   */
   stand(): void {
-    stance(0, this.pose, BASE_YAW)
+    this.still ??= this.stillScene()
+    const s = this.still
+    stance(0, this.pose, s.yaw)
+    s.pose(this.pose)
+    this.pose.root.x += s.x
+    this.pose.root.z += s.z
     this.hidden = false
     this.alpha = 1
     this.tint = 0
+    this.tool = 0
+    this.block = null
+  }
+
+  private stillScene(): { x: number; z: number; yaw: number; pose: (p: Pose) => void } {
+    const id = pickOpening(STILL_OPENINGS)
+    this.opening = id
+    switch (id) {
+      case 'edge': {
+        const yaw = (Math.random() < 0.5 ? -1 : 1) * 1.25
+        const scene = edgeSit(1000)
+        return { x: Math.sin(yaw) * 10.5, z: Math.cos(yaw) * 10.5, yaw, pose: (p) => scene.pose(0.7, p) }
+      }
+      case 'stargaze': {
+        const side = Math.random() < 0.5 ? 1 : -1
+        const scene = stargaze(1000, side)
+        return { x: side, z: -2.5, yaw: 0, pose: (p) => scene.pose(1, p) }
+      }
+      case 'gaze': {
+        const scene = gaze(1000)
+        return { x: 4, z: -4.5, yaw: 2.55, pose: (p) => scene.pose(2, p) }
+      }
+      case 'doze': {
+        const scene = dozeOff(1000)
+        return { x: between(-3, 3), z: SIT_Z, yaw: 0.15, pose: (p) => scene.pose(1, p) }
+      }
+      default: {
+        const angle = Math.random() * Math.PI * 2
+        return { x: Math.sin(angle) * 5, z: Math.cos(angle) * 5, yaw: between(-2.2, 2.2), pose: () => {} }
+      }
+    }
   }
 
   /** After the window was hidden a while: a blast-off that was under way is over. */
@@ -516,6 +732,11 @@ export class Director {
     const act = this.act
     switch (act.kind) {
       case 'idle': {
+        if (act.hold) {
+          // Its opening scene: keeps facing the way it was until it moves on.
+          if (now >= act.until && !input.play) this.next(now, input)
+          break
+        }
         if (input.play && this.mood !== 'error') {
           // Turn toward PLAY, still half facing the viewer.
           const toward = Math.atan2(input.play[0] - this.x, input.play[2] - this.z)
@@ -686,7 +907,8 @@ export class Director {
           this.alpha = ramp(t, 0, 0.35)
           this.tint = 1 - ramp(t, 0.55, 1.2)
         }
-        attention = act.move.id === 'walk' ? 0.45 : 0
+        // Sitting on the edge, it still looks around at the pointer.
+        attention = act.move.id === 'walk' ? 0.45 : act.move.id === 'edge' ? 0.7 * (1 - ramp(t, act.move.duration - 1, act.move.duration - 0.6)) : 0
         break
       }
       case 'mine': {

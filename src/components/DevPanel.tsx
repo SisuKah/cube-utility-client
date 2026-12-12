@@ -17,6 +17,7 @@ const BUTTON = 'cursor-pointer rounded-md px-2 py-1 text-text-2 hover:bg-surface
 
 /** The character's behaviours, to check them without waiting for them to come up. */
 const ACTS: { id: string; label: string }[] = [
+  { id: 'opening', label: 'New opening' },
   { id: 'walk', label: 'Walk' },
   { id: 'float', label: 'Float' },
   { id: 'sit', label: 'Sit' },

@@ -5,12 +5,15 @@ import { BASE_YAW, EMOTES, ramp, stance, type Cue, type Emote } from './emotes'
 import { transformPoint } from './math'
 import { anchorPoint } from './model'
 import { MOVES } from './moves'
+import { OPENINGS, rememberOpening } from './openings'
 import { createPose } from './pose'
 import { CharacterRenderer, type CharacterLook } from './renderer'
 import type { StageState } from './stage'
 
 /** How far above the stage the canvas reaches (CSS pixels), so the character can float and fly up. */
 export const EXTRA_TOP = 190
+/** And below it, so legs dangling over the platform's side edge aren't cut off. */
+export const EXTRA_BOTTOM = 64
 /** Seconds after the pointer last moved that the character still follows it. */
 const POINTER_INTEREST = 6
 
@@ -74,8 +77,12 @@ export class CharacterViewer {
   private readonly fadeHost: HTMLElement | null
   private readonly clipper: HTMLElement | null
   private fade = ''
+  /** The opening scene has been set up (it waits while motion is reduced). */
+  private sceneSet = false
+  private rememberTimer = 0
 
-  static create(canvas: HTMLCanvasElement, effects: HTMLElement): CharacterViewer | null {
+  /** `mood`: what the launcher is doing as the stage opens, so the character opens on it. */
+  static create(canvas: HTMLCanvasElement, effects: HTMLElement, mood: Mood = 'idle'): CharacterViewer | null {
     const gl = canvas.getContext('webgl', {
       alpha: true,
       antialias: true,
@@ -86,7 +93,7 @@ export class CharacterViewer {
     })
     if (!gl) return null
     try {
-      return new CharacterViewer(canvas, gl, effects)
+      return new CharacterViewer(canvas, gl, effects, mood)
     } catch (error) {
       console.warn('3D character unavailable:', error)
       return null
@@ -96,9 +103,13 @@ export class CharacterViewer {
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly gl: WebGLRenderingContext,
-    private readonly effects: HTMLElement
+    private readonly effects: HTMLElement,
+    mood: Mood
   ) {
     this.renderer = new CharacterRenderer(gl)
+    this.mood = mood
+    // Found in the middle of something, before the first frame is drawn.
+    if (!this.still) this.openStage()
     this.fadeHost = canvas.parentElement
     this.clipper = this.fadeHost ? clippingParent(this.fadeHost) : null
     canvas.addEventListener('webglcontextlost', this.onContextLost)
@@ -150,6 +161,7 @@ export class CharacterViewer {
 
   dispose(): void {
     this.disposed = true
+    clearTimeout(this.rememberTimer)
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
     document.removeEventListener('visibilitychange', this.onVisibility)
@@ -206,7 +218,27 @@ export class CharacterViewer {
 
   private readonly onVisibility = () => this.start()
 
-  private readonly onMotionPreference = () => this.start()
+  private readonly onMotionPreference = () => {
+    if (!this.still && !this.sceneSet) this.openStage()
+    this.start()
+  }
+
+  private openStage(forced?: string): string {
+    this.sceneSet = true
+    const scene = this.director.open(this.moodOverride ?? this.mood, forced)
+    if (!forced) this.rememberLater(scene)
+    return scene
+  }
+
+  /**
+   * Remembers the opening scene, so the next one differs, once the stage has been up a moment.
+   * (React's development mode sets the stage up twice and throws the first away at once; that
+   * one mustn't count.)
+   */
+  private rememberLater(scene: string): void {
+    clearTimeout(this.rememberTimer)
+    this.rememberTimer = window.setTimeout(() => rememberOpening(scene), 400)
+  }
 
   private readonly onPointerMove = (event: PointerEvent) => {
     this.pointer = { x: event.clientX, y: event.clientY }
@@ -332,7 +364,11 @@ export class CharacterViewer {
       look.tint = 0
       look.tool = this.held.move.id === 'mine' ? 1 : 0
     } else {
-      if (this.still) director.stand()
+      if (this.still) {
+        const fresh = !director.holdsStill
+        director.stand()
+        if (fresh) this.rememberLater(director.opening)
+      }
       look.hidden = director.hidden
       look.alpha = director.alpha
       look.tint = director.tint
@@ -357,7 +393,7 @@ export class CharacterViewer {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     this.canvas.width = Math.round(rect.width * dpr)
     this.canvas.height = Math.round(rect.height * dpr)
-    this.camera.resize(rect.width, rect.height, Math.min(EXTRA_TOP, rect.height * 0.5))
+    this.camera.resize(rect.width, rect.height, Math.min(EXTRA_TOP, rect.height * 0.4), Math.min(EXTRA_BOTTOM, rect.height * 0.2))
     this.updateFade(rect)
     this.draw()
   }
@@ -414,6 +450,10 @@ export class CharacterViewer {
       return
     }
     this.held = null
+    if (name === 'opening' || name.startsWith('opening:')) {
+      console.info(`Opening: ${this.openStage(name.slice(8) || undefined)}`)
+      return
+    }
     this.director.doAct(name)
   }
 
@@ -424,6 +464,12 @@ export class CharacterViewer {
     return {
       emotes: EMOTES.map((e) => e.id),
       moves: Object.keys(MOVES),
+      openings: [...OPENINGS],
+      opening: (id) => {
+        this.held = null
+        this.effects.replaceChildren()
+        return this.openStage(id)
+      },
       playing: () => this.director.describe(),
       play: (id) => this.play(id),
       act: (name) => {
@@ -507,6 +553,10 @@ export interface CharacterDevTools {
   emotes: string[]
   /** Moves besides the emotes: hop, spin, float, launch, beamIn, mine, sit… */
   moves: string[]
+  /** The scenes the stage can open with. */
+  openings: string[]
+  /** Starts the stage over in an opening scene (one of `openings`), or a random one; returns which. Doesn't count as the last opening. */
+  opening: (id?: string) => string
   /** What the character is doing right now. */
   playing: () => string | null
   play: (id: string) => void
@@ -535,7 +585,10 @@ declare global {
   interface WindowEventMap {
     /** Dev panel: play an emote (by id, or the next one in the list). */
     'cuc:emote': CustomEvent<string | undefined>
-    /** Dev panel: start a behaviour, or `mood:<mood>` to pretend the launcher is doing something. */
+    /**
+     * Dev panel: start a behaviour, `mood:<mood>` to pretend the launcher is doing something, or
+     * `opening` (`opening:<scene>`) to start the stage over in a random (or given) opening scene.
+     */
     'cuc:act': CustomEvent<string>
   }
 }

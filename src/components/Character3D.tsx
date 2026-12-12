@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Mood } from '../character/director'
-import { CharacterViewer, EXTRA_TOP } from '../character/viewer'
+import { CharacterViewer, EXTRA_BOTTOM, EXTRA_TOP } from '../character/viewer'
 import { getDefaultSkin, skinPixels } from '../skin/skin'
 import { SkinCanvas } from './SkinCanvas'
 
@@ -26,10 +26,12 @@ export function Character3D({ skinUrl, slim = false, label, mood = 'idle', playB
   const effects = useRef<HTMLDivElement>(null)
   const [viewer, setViewer] = useState<CharacterViewer | null>(null)
   const [flat, setFlat] = useState(false)
+  // The stage opens on what the launcher is doing right then (mining while it downloads…).
+  const openingMood = useRef(mood)
 
   useEffect(() => {
     if (!canvas.current || !effects.current) return
-    const created = CharacterViewer.create(canvas.current, effects.current)
+    const created = CharacterViewer.create(canvas.current, effects.current, openingMood.current)
     if (!created) {
       setFlat(true)
       return
@@ -74,11 +76,12 @@ export function Character3D({ skinUrl, slim = false, label, mood = 'idle', playB
   }
 
   // The canvas reaches above the stage, so floating and flying up aren't cut off at its edge, and
-  // its top fades out (the viewer moves the fade down to wherever the page clips the canvas).
+  // its top fades out (the viewer moves the fade down to wherever the page clips the canvas). It
+  // reaches a little below the stage too, for legs dangling over the platform's side edge.
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 bottom-0 [mask-image:linear-gradient(to_bottom,transparent,#000_120px)]"
-      style={{ top: -EXTRA_TOP }}
+      className="pointer-events-none absolute inset-x-0 [mask-image:linear-gradient(to_bottom,transparent,#000_120px)]"
+      style={{ top: -EXTRA_TOP, bottom: -EXTRA_BOTTOM }}
     >
       <canvas ref={canvas} role="img" aria-label={label} className="absolute inset-0 block size-full" />
       <div ref={effects} aria-hidden="true" className="pointer-events-none absolute inset-0" />
