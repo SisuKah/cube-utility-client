@@ -9,9 +9,9 @@ pub mod mod_configs;
 pub mod nbt;
 pub mod options;
 pub mod rules;
-pub mod screenshots;
 pub mod server_packs;
 pub mod servers;
+pub mod shared_folders;
 pub mod version;
 
 pub use install::{resolve, GamePlan};
