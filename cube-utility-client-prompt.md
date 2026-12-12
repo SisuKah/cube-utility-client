@@ -264,18 +264,14 @@ Keep it this simple. If something isn't listed here, leave it out.
 - in the center, three tabs (Home · Mods · Settings) in a small pill
 - on the right, the player's face (from their skin) and name, then minimize, maximize and close buttons. Clicking the face and name opens a small menu of the accounts signed in on this PC: click one to play as it, **Add account** signs another in (in the browser), and the × on a row signs that account out after a second click. A line under the list says Minecraft has the same list on its title screen.
 
-Empty parts of the top bar drag the window (`data-tauri-drag-region`), and double-clicking them maximizes it. A tiny disclaimer line sits at the bottom of the window.
+Empty parts of the top bar drag the window (`data-tauri-drag-region`), and double-clicking them maximizes it. The disclaimer lives in Settings → About and the installer, never along the bottom of the window.
 
-**Home.** Two columns: text and PLAY on the left, the character on the right. On narrow windows the character goes on top.
+**Home.** Two columns: PLAY on the left, the character on the right. On narrow windows the character goes on top. No headline, caps line or filler text: the player asked for only PLAY, where it launches, and one line (December 2026).
 - Left side, top to bottom:
-  - A small gold caps line: "MINECRAFT 26.3 · CUBECRAFT READY".
-  - A big, light headline that follows the state: Ready to play / Updating your mods / Starting Minecraft / You're in game / Ready to play offline.
-  - One short line under it, for example "All your CubeCraft mods are installed and up to date."
   - The **PLAY** button: the biggest thing on screen (about 340×76), gold gradient, dark text. While updating it shows a spinner and "UPDATING 64%" with a darker fill for the progress, and it's disabled. While starting it shows a spinner and "STARTING". In game it says "IN GAME".
   - A small "Launch into" select: CubeCraft (play.cubecraft.net) or Title screen.
-  - One status line: a green dot and "Up to date · 23 mods · pack 2026.11.10-1". During an update it becomes the striped progress bar with the current file and "1.9 / 2.9 MB".
-  - One gold link: "New in this update: Cube Utility 1.7.0 and 3 more →", which opens Mods.
-- Right side: the player's character, full body, front view, drawn from their skin. It floats gently over a soft teal glow, with a thin gold ring and a shadow on the floor. Their name and "Skin from your Microsoft account" go under it.
+  - One line. When everything is up to date it's the gold link "New in this update: Cube Utility 1.7.0 and 3 more →", which opens Mods (or nothing, without patch notes). Otherwise a dot and what's going on: "Checking for updates", "Offline · last synced 3 hours ago · Retry", "In game for 4:12", a failed update with Retry, the error itself (with Copy log and Repair files under it), or the sign-in hint. During a download it becomes the striped progress bar with the current file and "1.9 / 2.9 MB".
+- Right side: the player's character, full body, front view, drawn from their skin. It floats gently over a soft teal glow, with a thin gold ring and a shadow on the floor. Their name goes under it.
 - Drawing the character from the 64×64 skin PNG (already built in `src/skin/skin.ts`):
   - Draw the front faces: head (8,8, size 8×8) with the hat layer (40,8); body (20,20, size 8×12) with the jacket (20,36).
   - Arms: right (44,20) with sleeve (44,36); left (36,52) with sleeve (52,52). Legs: right (4,20) with pants (4,36); left (20,52) with pants (4,52).
