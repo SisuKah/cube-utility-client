@@ -30,6 +30,8 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 tracing-appender = "0.2"
 cuc-manifest = { path = "../crates/manifest" }
+# Reads each mod jar's fabric.mod.json and icon for the Mods screen (mod_facts.rs).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target."cfg(windows)".dependencies]
 # The client's screenshots folder links to the Minecraft Launcher's (game/screenshots.rs).

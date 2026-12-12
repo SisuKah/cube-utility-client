@@ -7,7 +7,7 @@
 //! through its Accounts screen, which asks the launcher for a login over the bridge (bridge.rs).
 //! Until Mojang approves the Azure app, Minecraft answers 403, shown as "waiting for approval".
 
-mod encoding;
+pub(crate) mod encoding;
 mod minecraft;
 mod oauth;
 mod store;

@@ -50,6 +50,9 @@ export const settingsStore = {
   update: (change: SettingsChange) => invoke<SettingsView>('update_settings', { change })
 }
 
+/** What a mod is in the pack for (Group in crates/manifest). */
+export type ModGroup = 'own' | 'performance' | 'library' | 'qol'
+
 /** What the Mods screen shows (src-tauri/src/mods.rs). */
 export interface ModCard {
   id: string
@@ -58,6 +61,11 @@ export interface ModCard {
   description: string | null
   /** The version before the latest update changed it. */
   updatedFrom: string | null
+  group: ModGroup
+  /** Its Modrinth project, for mods the pack takes from Modrinth. */
+  projectId: string | null
+  /** The jar's size in bytes. */
+  size: number
 }
 
 export interface ExtraCard {
@@ -68,6 +76,8 @@ export interface ExtraCard {
   enabled: boolean
   /** Libraries that come with it while it's on. */
   needs: string[]
+  projectId: string | null
+  size: number
 }
 
 /** A mod the player installed from Modrinth, or a library that came with one. */
@@ -88,12 +98,37 @@ export interface ModsView {
   extras: ExtraCard[]
   /** Installed asleep; players switch them on inside Minecraft (Right Shift, Get more). */
   inGame: ModCard[]
-  always: string[]
+  /** Always installed: performance mods first, then libraries. */
+  always: ModCard[]
   modrinth: ModrinthCard[]
   /** Jars the player added to the mods folder by hand. */
   playerJars: string[]
   disabledJars: string[]
   allowExtraMods: boolean
+}
+
+/**
+ * What an installed mod's own jar says about itself (src-tauri/src/mod_facts.rs). Keyed like
+ * the Mods screen's cards: the pack's id, `modrinth:<project>` or `jar:mods/<file>`.
+ */
+export interface ModFacts {
+  /** Its Fabric mod id. */
+  modId: string | null
+  name: string | null
+  version: string | null
+  description: string | null
+  authors: string[]
+  contributors: string[]
+  license: string | null
+  homepage: string | null
+  sources: string | null
+  issues: string | null
+  /** The jar's icon, as a data: URL. */
+  icon: string | null
+  /** Other installed mods it needs, by key. */
+  needs: string[]
+  /** Installed mods that need it, by key. */
+  neededBy: string[]
 }
 
 /** One Modrinth search result (src-tauri/src/modrinth.rs). */
@@ -118,6 +153,40 @@ export interface ModrinthPage {
   minecraft: string
 }
 
+export type ModrinthStatus = ModrinthHit['status']
+
+/** Everything the details view shows about a mod on Modrinth (ProjectDetails in modrinth.rs). */
+export interface ModrinthProject {
+  projectId: string
+  slug: string
+  title: string
+  description: string
+  /** The project page's text, in Markdown. */
+  body: string
+  iconUrl: string | null
+  downloads: number
+  followers: number
+  categories: string[]
+  /** "required", "optional" or "unsupported". */
+  clientSide: string
+  serverSide: string
+  published: string
+  updated: string
+  license: { id: string; name: string; url: string | null } | null
+  links: { kind: 'source' | 'issues' | 'wiki' | 'discord'; url: string }[]
+  gallery: { url: string; title: string | null; description: string | null }[]
+  /** Who makes it, owners first. */
+  team: string[]
+  /** The version Install picks for the pack's game, and the mods it needs. */
+  version: {
+    number: string
+    kind: string
+    published: string
+    needs: { projectId: string; title: string; status: ModrinthStatus }[]
+  } | null
+  status: ModrinthStatus
+}
+
 export interface InstallOutcome {
   /** What was downloaded: the mod first, then the libraries it needed. */
   installed: string[]
@@ -130,6 +199,8 @@ export const modrinth = {
   search: (query: string, offset: number) => invoke<ModrinthPage>('modrinth_search', { query, offset }),
   install: (projectId: string) => invoke<InstallOutcome>('modrinth_install', { projectId }),
   remove: (projectId: string) => invoke<void>('modrinth_remove', { projectId }),
+  /** A mod's page on Modrinth, for the details view. */
+  project: (projectId: string) => invoke<ModrinthProject>('modrinth_project', { projectId }),
   /** Opens the mod's page on modrinth.com in the player's browser. */
   openPage: (projectId: string) => invoke<void>('open_modrinth_page', { projectId })
 }
@@ -169,6 +240,10 @@ export const launcher = {
    */
   play: (target?: LaunchTarget) => invoke<void>('play', { target: target ?? null }),
   modsView: () => invoke<ModsView>('mods_view'),
+  /** What every installed mod's jar says about itself: icons, authors, links, what needs what. */
+  modDetails: () => invoke<Record<string, ModFacts>>('mod_details'),
+  /** Opens an https link from a mod's details in the player's browser. */
+  openLink: (url: string) => invoke<void>('open_link', { url }),
   /** The end of the last game log, for "Copy log". */
   gameLog: () => invoke<string>('game_log'),
   openFolder: (folder: 'game' | 'logs') => invoke<void>('open_folder', { folder }),
