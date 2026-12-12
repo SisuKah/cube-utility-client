@@ -3,6 +3,12 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.3.0: HUD editor, a space launcher and more about every mod
+
+- New: **HUD editor**, in the Mods page (Right Shift), under Your stats. Move, resize or hide anything on your HUD in one place, whichever mod draws it: the hotbar, health, hunger, armour, experience bar, effects, boss bar, scoreboard, action bar, titles, chat and tab list, every Cube Utility widget, Keystrokes, Sprint status and the FPS counter. Press **Edit your HUD** and your HUD shows over the game: drag a part to move it, scroll over it to make it bigger or smaller, right-click it to hide it. Parts snap to the screen's edges, its middle and each other (hold Alt to place one freely), and they keep their place when the window changes size. The page also has a switch for every part, and Put everything back. A chat you moved stays there while you type.
+- With launcher 1.3.0, which installs itself: the launcher looks like space. Stars drift and twinkle behind everything, and your character lives on its own little floating platform. Each time you open the launcher it's in the middle of something different: sitting on the edge, lying back stargazing, floating in zero gravity, dozing. It walks around, looks at your mouse, reacts when you click it, points at PLAY when you hover it, mines while your mods update, and blasts off when you press PLAY.
+- Also with launcher 1.3.0: the Mods screen tells you much more. Every mod has its own icon and a few words on what it does, the performance mods and libraries too. Click any mod for the details: what it does, who made it, its license and size, what it needs, and links to its page and source, plus downloads and pictures for mods on Modrinth. Browse Modrinth shows the same before you install a mod, with its whole Modrinth page.
+
 ## Cube Utility Client 1.2.5: a faster start
 
 - Minecraft loads about 10 seconds faster. Most of the loading screen went into setting up fonts, the client's own and CubeCraft's: that now takes a fraction of a second, so the window no longer stops responding while it loads.
