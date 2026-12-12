@@ -3,6 +3,10 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.3: no resource pack question on CubeCraft
+
+- Joining CubeCraft no longer stops to ask about its resource pack: the pack loads on its own. If you'd rather play without it, set CubeCraft to "Disabled" under Server Resource Packs in Multiplayer, Edit, and that choice stays.
+
 ## Cube Utility 1.9.0: simpler /lb and party leaderboards
 
 - Leaderboards are just **/lb** now, no /cu in front. Games CubeCraft runs today go by short names: /lb eggwars, /lb skywars, /lb luckyislands, /lb pillars, /lb ffa, /lb bedwars, /lb parkour. Old games that no longer run need their whole name, like /lb lucky_pillars.
