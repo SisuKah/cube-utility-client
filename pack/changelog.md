@@ -3,6 +3,11 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Spectator Inside 1.4.1: their hotbar keeps up
+
+- Inside another player in spectator mode, their hotbar now keeps up when an item leaves their hand. The last block they place, anything they drop (a whole stack or their sword too), the last pearl or snowball they throw and a tool that breaks now leave that slot empty. Before, the item stayed in their hotbar and the highlight jumped to another slot, most of all on CubeCraft.
+- A bucket they pour out or fill stays in its slot, pressing F to swap hands keeps the slot, and an item they pick up into an empty hand stays in the slot they have selected.
+
 ## Cube Utility Client 1.3.0: HUD editor, a space launcher and more about every mod
 
 - New: **HUD editor**, in the Mods page (Right Shift), under Your stats. Move, resize or hide anything on your HUD in one place, whichever mod draws it: the hotbar, health, hunger, armour, experience bar, effects, boss bar, scoreboard, action bar, titles, chat and tab list, every Cube Utility widget, Keystrokes, Sprint status and the FPS counter. Press **Edit your HUD** and your HUD shows over the game: drag a part to move it, scroll over it to make it bigger or smaller, right-click it to hide it. Parts snap to the screen's edges, its middle and each other (hold Alt to place one freely), and they keep their place when the window changes size. The page also has a switch for every part, and Put everything back. A chat you moved stays there while you type.
