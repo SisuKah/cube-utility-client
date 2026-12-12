@@ -3,6 +3,10 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.3-beta.1+mc26.3
+
+- /sitereport reports a player on CubeCraft's report site from the game: Tab picks the player and the offence, F2 screenshots get a [Report] button, and /sitereport login signs in once.
+
 ## Launcher 1.2.2: Java's usual settings again
 
 - Minecraft runs with Java's usual memory clearing and at normal priority again, the way it did before launcher 1.2.1: PvP felt off with the new settings. The rest of the last update stays: opponents, arrows and pearls coming out from behind walls still show up straight away, Packet Logger stays off, and Minecraft's network thread keeps its head start.
