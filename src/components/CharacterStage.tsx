@@ -28,7 +28,10 @@ export function CharacterStage({ playerName, skinUrl, slim, mood, playButton, pl
         />
         <Character3D skinUrl={skinUrl} slim={slim} label="Your character" mood={mood} playButton={playButton} playHovered={playHovered} />
       </div>
-      <div className="text-center text-lg font-semibold">{playerName}</div>
+      {/* His own name: the "headline" he kicks, now and then leaves crooked, and borrows letters from. */}
+      <div data-cuc-target="headline" className="text-center text-lg font-semibold">
+        {playerName}
+      </div>
     </section>
   )
 }

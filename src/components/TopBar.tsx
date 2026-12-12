@@ -27,8 +27,7 @@ export function TopBar({ tab, onTab, account }: Props) {
     <header data-tauri-drag-region data-cuc-target="topbar" className="relative z-10 grid h-[76px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 pl-8 pr-4">
       <div data-tauri-drag-region data-cuc-target="brand" className="flex items-center gap-3">
         <Logo className="pointer-events-none size-[38px] shrink-0" />
-        {/* The character's "headline": the launcher's own name, which he kicks, tilts and borrows letters from. */}
-        <div data-cuc-target="headline" className="pointer-events-none flex flex-col leading-tight">
+        <div className="pointer-events-none flex flex-col leading-tight">
           <span className="text-base font-bold text-gold-bright">{config.brand.wordmarkTop}</span>
           <span className="text-[15px] font-medium">{config.brand.wordmarkBottom}</span>
         </div>
