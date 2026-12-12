@@ -3,6 +3,12 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility Client 1.2.5: a faster start
+
+- Minecraft loads about 10 seconds faster. Most of the loading screen went into setting up fonts, the client's own and CubeCraft's: that now takes a fraction of a second, so the window no longer stops responding while it loads.
+- Playing in full screen? The launcher now gets Minecraft ready in the background for you too, so PLAY opens it straight away: it waits out of sight and goes full screen when you press PLAY. This comes with launcher 1.2.5, which installs itself.
+- Fixed: when the launcher stopped a Minecraft that was getting ready in the background (for an update, or because you closed the launcher), the next start could switch full screen off.
+
 ## Cube Utility Client 1.2.4 and Cube Utility 1.10.0: your own stats tab
 
 - New: **Your stats**, at the top of the Mods page (Right Shift). It has your CubeCraft level, points and achievements and every game's numbers, with a button for each game and one for the old games. Only you can see it.

@@ -16,7 +16,7 @@ mods = [
   # More Chat History and Armor Dura HUD left the pack with it.
   { id = "cubeutility",       name = "Cube Utility",        file = "jars/cube-utility-1.10.0+mc26.1-26.3.jar",  group = "own" },
   { id = "ewoptimizer",       name = "Eggwars Optimizer",   file = "jars/eggwars-optimizer-1.1.0.jar",          group = "own" },
-  { id = "cubeutilityclient", name = "Cube Utility Client", file = "jars/cube-utility-client-1.2.4+mc26.3.jar", group = "own" },
+  { id = "cubeutilityclient", name = "Cube Utility Client", file = "jars/cube-utility-client-1.2.5+mc26.3.jar", group = "own" },
   { id = "spectatorinside",   name = "Spectator Inside",    file = "jars/spectator-inside-1.4.0.jar",           group = "own" },
   { id = "kbdelay",           name = "KB Delay Meter",      file = "jars/kb-delay-meter-0.1.0.jar",             group = "own" },
   { id = "packetlogger",      name = "Packet Logger",       file = "jars/packet-logger-2.0.0mc26.3.jar",        group = "own" },
