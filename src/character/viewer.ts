@@ -16,6 +16,22 @@ const POINTER_INTEREST = 6
 
 const ALL_MOVES: readonly Emote[] = [...EMOTES, ...Object.values(MOVES)]
 
+/**
+ * The fade at the top of the canvas: at most this tall, and over by this far below the stage's
+ * top, well above the standing character's head (about 70 px below the stage's top).
+ */
+const FADE_HEIGHT = 130
+const FADE_CLEARANCE = 10
+
+/** The nearest ancestor that clips or scrolls its content (the page's scroll area). */
+function clippingParent(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY !== 'visible') return node
+  }
+  return null
+}
+
 /** Buttons, links and fields: clicks on them are never clicks on the character. */
 const INTERACTIVE = 'button, a, input, select, textarea, label, [role="menu"], [role="menuitem"], [role="tab"]'
 
@@ -54,6 +70,10 @@ export class CharacterViewer {
   private devTurn = 0
   private devOrder = 0
   private disposed = false
+  /** The element holding the canvas and the effects, whose top edge fades out, and what clips it. */
+  private readonly fadeHost: HTMLElement | null
+  private readonly clipper: HTMLElement | null
+  private fade = ''
 
   static create(canvas: HTMLCanvasElement, effects: HTMLElement): CharacterViewer | null {
     const gl = canvas.getContext('webgl', {
@@ -79,6 +99,8 @@ export class CharacterViewer {
     private readonly effects: HTMLElement
   ) {
     this.renderer = new CharacterRenderer(gl)
+    this.fadeHost = canvas.parentElement
+    this.clipper = this.fadeHost ? clippingParent(this.fadeHost) : null
     canvas.addEventListener('webglcontextlost', this.onContextLost)
     canvas.addEventListener('webglcontextrestored', this.onContextRestored)
     this.resizeObserver = new ResizeObserver(() => this.resize())
@@ -219,9 +241,28 @@ export class CharacterViewer {
     for (const cue of cues) this.fire(cue)
   }
 
+  /**
+   * The top of the canvas fades out, so flying off or floating high melts away instead of being
+   * cut by a hard line: at the canvas's own top, or lower where the scrolling page clips it.
+   * The fade always ends above the standing character's head.
+   */
+  private updateFade(rect: DOMRect): void {
+    const host = this.fadeHost
+    if (!host) return
+    const clip = this.clipper ? this.clipper.getBoundingClientRect().top : 0
+    const start = Math.max(0, Math.round(clip - rect.top))
+    const end = Math.max(start + 40, Math.min(start + FADE_HEIGHT, EXTRA_TOP + FADE_CLEARANCE))
+    const mask = `linear-gradient(to bottom, transparent ${start}px, #000 ${end}px)`
+    if (mask === this.fade) return
+    this.fade = mask
+    host.style.setProperty('mask-image', mask)
+    host.style.setProperty('-webkit-mask-image', mask)
+  }
+
   /** What the character can see this frame: the pointer, PLAY, the launcher's state. */
   private input(now: number) {
     const rect = this.canvas.getBoundingClientRect()
+    this.updateFade(rect)
     const near = this.director.z
     let look: Vec3 | null = null
     let hovering = false
@@ -317,6 +358,7 @@ export class CharacterViewer {
     this.canvas.width = Math.round(rect.width * dpr)
     this.canvas.height = Math.round(rect.height * dpr)
     this.camera.resize(rect.width, rect.height, Math.min(EXTRA_TOP, rect.height * 0.5))
+    this.updateFade(rect)
     this.draw()
   }
 

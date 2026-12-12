@@ -129,7 +129,7 @@ export const MOVES = {
     pose(t, p) {
       face(p, 0.7 * env(t, 0, 0.15, 0.95, 1.2))
       const air = clamp01((t - 0.15) / 0.6)
-      p.root.y += 36 * air * (1 - air)
+      p.root.y += 28 * air * (1 - air)
       p.root.ry += TAU * smooth((t - 0.15) / 0.6)
       const out = bump(t, 0.12, 0.82)
       p.rightArm.rz -= 1.3 * out
@@ -198,8 +198,9 @@ export const MOVES = {
       p.torso.rx += 0.2 * crouch
       const rise = smooth((t - 0.5) / 1.6)
       const fall = smooth((t - 5.6) / 1.4)
+      // Not too high: the page above the stage is short in small windows.
       const up = rise * (1 - fall)
-      p.root.y += 10 * up + Math.sin((t - 0.5) * 1.7) * 0.9 * up
+      p.root.y += 6.2 * up + Math.sin((t - 0.5) * 1.7) * 0.7 * up
       // A slow somersault while up there, and a gentle roll.
       p.root.rx += TAU * smooth((t - 2.0) / 3.0)
       p.root.rz += 0.18 * Math.sin(t * 0.9) * up

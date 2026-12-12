@@ -485,13 +485,11 @@ export class Director {
 
   /** Done downloading: one last hit breaks the block, then a little celebration. */
   private finishMining(now: number): void {
-    if (this.act.kind === 'walk') {
-      this.idle(now)
-      return
-    }
-    if (this.act.kind !== 'mine') return
+    const mining = this.act.kind === 'mine'
+    // Still on its way to the mining spot: never mind.
+    if (this.act.kind === 'walk') this.idle(now)
     this.breakBlock(now)
-    this.play(MOVES.celebrate, now, (t) => this.idle(t))
+    if (mining) this.play(MOVES.celebrate, now, (t) => this.idle(t))
   }
 
   /** Stops mining without celebrating (the game is starting, or something went wrong). */
@@ -500,7 +498,7 @@ export class Director {
   }
 
   private breakBlock(now: number): void {
-    if (!this.block) return
+    if (!this.block || this.blockGone !== null) return
     this.queue.push({ at: 0, kind: 'burst', from: 'block' })
     this.blockGone = now
     this.ore++
@@ -636,6 +634,8 @@ export class Director {
   private stepBlock(now: number, dt: number): void {
     const block = this.block
     if (!block) return
+    // Whatever stopped the mining, the block doesn't stay behind.
+    if (this.act.kind !== 'mine') this.breakBlock(now)
     block.shake = damp(block.shake, 0, 9, dt)
     if (this.blockGone !== null) {
       block.grow = damp(block.grow, 0, 18, dt)

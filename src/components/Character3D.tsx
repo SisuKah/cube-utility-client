@@ -73,9 +73,13 @@ export function Character3D({ skinUrl, slim = false, label, mood = 'idle', playB
     )
   }
 
-  // The canvas reaches above the stage, so floating and flying up aren't cut off at its edge.
+  // The canvas reaches above the stage, so floating and flying up aren't cut off at its edge, and
+  // its top fades out (the viewer moves the fade down to wherever the page clips the canvas).
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ top: -EXTRA_TOP }}>
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-0 [mask-image:linear-gradient(to_bottom,transparent,#000_120px)]"
+      style={{ top: -EXTRA_TOP }}
+    >
       <canvas ref={canvas} role="img" aria-label={label} className="absolute inset-0 block size-full" />
       <div ref={effects} aria-hidden="true" className="pointer-events-none absolute inset-0" />
     </div>
