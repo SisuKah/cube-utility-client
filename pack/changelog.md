@@ -3,6 +3,12 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
+## Cube Utility 1.9.0: simpler /lb and party leaderboards
+
+- Leaderboards are just **/lb** now, no /cu in front. Games CubeCraft runs today go by short names: /lb eggwars, /lb skywars, /lb luckyislands, /lb pillars, /lb ffa, /lb bedwars, /lb parkour. Old games that no longer run need their whole name, like /lb lucky_pillars.
+- In a game, /lb on its own shows that game's leaderboard, and /lb 2, /lb 3 the next pages.
+- New: your party can ask too. When someone in your party writes **?lb eggwars** (or just ?lb, or ?lb eggwars 2) in party chat, your game posts the top five back to party chat. If several of you play with Cube Utility Client, only one answers. You can switch it off in Mods, Cube Utility, Leaderboards.
+
 ## Launcher 1.2.2: Java's usual settings again
 
 - Minecraft runs with Java's usual memory clearing and at normal priority again, the way it did before launcher 1.2.1: PvP felt off with the new settings. The rest of the last update stays: opponents, arrows and pearls coming out from behind walls still show up straight away, Packet Logger stays off, and Minecraft's network thread keeps its head start.
