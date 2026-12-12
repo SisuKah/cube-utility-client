@@ -131,8 +131,10 @@ final class ModInfo {
 
         // Extras.
         add("cubeutilityclient", ModEntry.Group.EXTRAS, null, "This menu and the client's look",
-                "The client itself: this menu, the space title screen, the menus' style and the dark window.", "client menu key title screen look", null,
-                "This menu, the space title screen, the client's style in every Minecraft menu, and the dark game window with the client's name and icon.");
+                "The client itself: this menu, the HUD editor, the space title screen, the menus' style and the dark window.",
+                "client menu key title screen look hud editor", null,
+                "This menu, the space title screen, the client's style in every Minecraft menu, and the dark game window with the client's name and icon.",
+                "The HUD editor, at the top of this list: move, resize or hide anything on your HUD, whichever mod draws it.");
         add("cwb", ModEntry.Group.EXTRAS, "Cubes Without Borders", "Borderless fullscreen",
                 "Borderless fullscreen that's quick to switch in and out of.", "fullscreen borderless window", null);
         add("noxesium", ModEntry.Group.EXTRAS, null, "Server extras and HUD sizes",

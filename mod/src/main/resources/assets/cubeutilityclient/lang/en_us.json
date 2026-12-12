@@ -1,4 +1,5 @@
 {
   "key.category.cubeutilityclient.main": "Cube Utility Client",
-  "key.cubeutilityclient.settings": "Open the Mods menu"
+  "key.cubeutilityclient.settings": "Open the Mods menu",
+  "key.cubeutilityclient.hud": "Open the HUD editor"
 }

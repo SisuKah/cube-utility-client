@@ -2,6 +2,8 @@ package dev.cubeutilityclient.settings;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.cubeutilityclient.CubeUtilityClient;
+import dev.cubeutilityclient.hud.HudEditorScreen;
+import dev.cubeutilityclient.hud.HudSettings;
 import dev.cubeutilityclient.render.Fonts;
 import dev.cubeutilityclient.render.LineIcon;
 import dev.cubeutilityclient.render.Paint;
@@ -44,14 +46,16 @@ import net.minecraft.resources.Identifier;
  *
  * <p>Above them, Your stats ({@link StatsPanel}) shows the player's own CubeCraft stats, as Cube
  * Utility keeps them on this computer: a private tab, with the leaderboard website's Join or Leave
- * at the top. It's listed only when Cube Utility can give them.
+ * at the top. It's listed only when Cube Utility can give them. Under it, the HUD editor moves,
+ * resizes or hides anything on the HUD, whichever mod draws it ({@link HudSettings},
+ * {@link HudEditorScreen}).
  */
 public final class SettingsScreen extends Screen {
     private static final int TEXT = 0xE9EFEE, TEXT_2 = 0x9AABA9, TEXT_3 = 0x7E8F8D, GOLD = 0xE4C084, GOLD_DIM = 0xCDA76A, TEAL = 0x46C2B8;
     /** The mods' settings are laid out at least this wide (GUI units) when the window allows. */
     private static final int CHILD_MIN_WIDTH = 316;
-    /** Stand for Your stats, Get more and Browse Modrinth where a tab's id goes. */
-    private static final String STATS = "your-stats", SHELF = "get-more", MODRINTH = "modrinth";
+    /** Stand for Your stats, the HUD editor, Get more and Browse Modrinth where a tab's id goes. */
+    private static final String STATS = "your-stats", HUD = "hud-editor", SHELF = "get-more", MODRINTH = "modrinth";
     /** How long a tab that was just got glows in the list, in seconds. */
     private static final float ARRIVAL = 1.6f;
     private static final Identifier GLOW = SpaceTextures.texture("glow");
@@ -68,6 +72,8 @@ public final class SettingsScreen extends Screen {
     private ShelfPanel shelf;
     /** Browse Modrinth, likewise. */
     private ModrinthPanel modrinth;
+    /** The HUD editor's page shows on the right (in {@link #panel}); rebuilt next frame when stale. */
+    private boolean hud, hudStale;
     /** When the tab of each mod just got appeared in the list, for a short glow. */
     private final Map<String, Long> arrived = new HashMap<>();
     private final long opened = System.nanoTime();
@@ -94,8 +100,8 @@ public final class SettingsScreen extends Screen {
     private float g, s, px, py, pw, ph, pad, sideW, listTop, listBottom, rowH, headerH, contentX, bodyX, bodyY, bodyW, bodyH;
     private float searchX, searchY, searchW, searchH;
 
-    /** One line of the list: a tab, a group's heading, Your stats, Get more or Browse Modrinth. */
-    private record Row(ModEntry tab, ModEntry.Group header, boolean stats, boolean shelf, boolean modrinth) {
+    /** One line of the list: a tab, a group's heading, Your stats, Get more, Browse Modrinth or the HUD editor. */
+    private record Row(ModEntry tab, ModEntry.Group header, boolean stats, boolean shelf, boolean modrinth, boolean hud) {
     }
 
     public SettingsScreen(Screen parent) {
@@ -160,6 +166,9 @@ public final class SettingsScreen extends Screen {
         } else if (this.selected == null) {
             if (STATS.equals(remembered) && StatsPanel.available()) {
                 this.openStats();
+            } else if (HUD.equals(remembered)) {
+                // Also on the way back from the editor: the page shows what changed.
+                this.openHud();
             } else if (SHELF.equals(remembered) && !Shelf.mods().isEmpty()) {
                 this.openShelf();
             } else if (MODRINTH.equals(remembered)) {
@@ -179,19 +188,22 @@ public final class SettingsScreen extends Screen {
         String words = this.query.trim().toLowerCase(Locale.ROOT);
         this.rows.clear();
         if (StatsPanel.available() && statsMatches(words)) {
-            this.rows.add(new Row(null, null, true, false, false));
+            this.rows.add(new Row(null, null, true, false, false, false));
+        }
+        if (hudMatches(words)) {
+            this.rows.add(new Row(null, null, false, false, false, true));
         }
         if (shelfMatches(words)) {
-            this.rows.add(new Row(null, null, false, true, false));
+            this.rows.add(new Row(null, null, false, true, false, false));
         }
         if (modrinthMatches(words)) {
-            this.rows.add(new Row(null, null, false, false, true));
+            this.rows.add(new Row(null, null, false, false, true, false));
         }
         for (ModEntry.Group group : ModEntry.Group.values()) {
             List<ModEntry> found = this.tabs.stream().filter(m -> m.group == group && m.matches(words)).toList();
             if (!found.isEmpty()) {
-                this.rows.add(new Row(null, group, false, false, false));
-                found.forEach(m -> this.rows.add(new Row(m, null, false, false, false)));
+                this.rows.add(new Row(null, group, false, false, false, false));
+                found.forEach(m -> this.rows.add(new Row(m, null, false, false, false, false)));
             }
         }
     }
@@ -199,6 +211,18 @@ public final class SettingsScreen extends Screen {
     /** Your stats shows in the list unless a search is clearly about something else. */
     private static boolean statsMatches(String words) {
         String all = "your stats statistics profile leaderboard website wins kills level points private";
+        for (String word : words.split("\\s+")) {
+            if (!word.isEmpty() && !all.contains(word)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The HUD editor shows in the list unless a search is clearly about something else. */
+    private static boolean hudMatches(String words) {
+        String all = "hud editor edit move position layout resize size hide widgets overlay scoreboard hotbar chat boss bar health hunger armour armor "
+                + "effects title action bar fps counter keystrokes sprint tab list";
         for (String word : words.split("\\s+")) {
             if (!word.isEmpty() && !all.contains(word)) {
                 return false;
@@ -260,6 +284,23 @@ public final class SettingsScreen extends Screen {
         if (this.stats != null) {
             this.stats.place(this.bodyX, this.bodyY, this.bodyW, this.bodyH, this.s, this.g);
         }
+    }
+
+    /** Shows the HUD editor's page on the right: Edit your HUD, and a switch for every part. */
+    void openHud() {
+        this.closeChild();
+        this.selected = null;
+        remembered = HUD;
+        this.hud = true;
+        this.hudStale = false;
+        this.setSearchFocused(false);
+        this.panel = new OptionsPanel(HudSettings.create(this::openHudEditor, () -> this.hudStale = true), HUD, () -> {
+        });
+        this.placePanel();
+    }
+
+    private void openHudEditor() {
+        this.minecraft.gui.setScreen(new HudEditorScreen(this));
     }
 
     /** Shows Get more on the right. Returns it, so a test can press Get. */
@@ -477,6 +518,7 @@ public final class SettingsScreen extends Screen {
 
     /** Lets the mod's page save what it keeps, and lets go of it (or of Your stats, Get more, or Browse Modrinth). */
     private void closeChild() {
+        this.hud = false;
         this.stats = null;
         this.shelf = null;
         if (this.modrinth != null) {
@@ -536,6 +578,10 @@ public final class SettingsScreen extends Screen {
         this.lastFrame = now;
         this.scroll += (this.scrollGoal - this.scroll) * Math.min(1f, dt * 14f);
 
+        if (this.hud && this.hudStale) {
+            // Put everything back was pressed: the switches and lines show it.
+            this.openHud();
+        }
         Paint paint = new Paint(graphics);
         float k = this.appear();
         float mx = mouseX * this.g, my = mouseY * this.g;
@@ -633,6 +679,10 @@ public final class SettingsScreen extends Screen {
                     this.extractStatsIcon(paint, ix, iy, icon, k);
                     name = "Your stats";
                     blurb = "Private: only you see them.";
+                } else if (row.hud) {
+                    this.extractHudIcon(paint, ix, iy, icon, k);
+                    name = "HUD editor";
+                    blurb = "Move anything on your HUD.";
                 } else if (row.shelf) {
                     int left = Shelf.available();
                     this.extractShelfIcon(paint, ix, iy, icon, left > 0, k);
@@ -718,6 +768,14 @@ public final class SettingsScreen extends Screen {
         Paint.icon(tile, LineIcon.STATS, Math.round(x + (size - mark) / 2f), Math.round(y + (size - mark) / 2f), mark, Rgb.alpha(GOLD, k));
     }
 
+    /** The HUD editor's icon: a screen with its hotbar, on a gold tile. */
+    private void extractHudIcon(Paint paint, float x, float y, float size, float k) {
+        QuadBatch tile = paint.solid();
+        Paint.roundedRect(tile, x, y, size, size, size * 0.26f, 0f, Rgb.alpha(GOLD, 0.16f * k), 0);
+        float mark = Math.round(size * 0.66f);
+        Paint.icon(tile, LineIcon.HUD, Math.round(x + (size - mark) / 2f), Math.round(y + (size - mark) / 2f), mark, Rgb.alpha(GOLD, k));
+    }
+
     /** Get more's icon: a gold sparkle on a gold tile, glowing softly while there are mods to get. */
     private void extractShelfIcon(Paint paint, float x, float y, float size, boolean twinkle, float k) {
         if (twinkle) {
@@ -760,6 +818,11 @@ public final class SettingsScreen extends Screen {
             title = "Your stats";
             blurb = "Your CubeCraft stats, kept on this computer. Only you see them here.";
             credit = this.stats.credit();
+        } else if (this.hud) {
+            this.extractHudIcon(paint, x, y, icon, k);
+            title = "HUD editor";
+            blurb = "Move, resize or hide everything on your HUD, whichever mod draws it.";
+            credit = "Your HUD stays live behind the editor. Cube Utility's widgets keep their places in Cube Utility's own Edit HUD too.";
         } else if (this.shelf != null) {
             this.extractShelfIcon(paint, x, y, icon, false, k);
             title = "Get more";
@@ -873,7 +936,8 @@ public final class SettingsScreen extends Screen {
 
     /** Whether the row is the one showing on the right. */
     private boolean isChosen(Row row) {
-        return row.stats ? this.stats != null : row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab == this.selected;
+        return row.hud ? this.hud
+                : row.stats ? this.stats != null : row.shelf ? this.shelf != null : row.modrinth ? this.modrinth != null : row.tab != null && row.tab == this.selected;
     }
 
     private Row rowAt(double mx, double my) {
@@ -953,6 +1017,8 @@ public final class SettingsScreen extends Screen {
             this.setFocused(null);
             if (row.stats) {
                 this.openStats();
+            } else if (row.hud) {
+                this.openHud();
             } else if (row.shelf) {
                 this.openShelf();
             } else if (row.modrinth) {
@@ -1057,7 +1123,7 @@ public final class SettingsScreen extends Screen {
             }
         }
         if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
-            // Your stats, Get more and Browse Modrinth sit above the first mod.
+            // Your stats, the HUD editor, Get more and Browse Modrinth sit above the first mod.
             List<Row> stops = this.rows.stream().filter(row -> row.header == null).toList();
             boolean up = key == InputConstants.KEY_UP;
             int at = -1;
@@ -1072,6 +1138,8 @@ public final class SettingsScreen extends Screen {
                 Row next = stops.get(at < 0 ? 0 : Math.max(0, Math.min(stops.size() - 1, at + (up ? -1 : 1))));
                 if (next.stats) {
                     this.openStats();
+                } else if (next.hud) {
+                    this.openHud();
                 } else if (next.shelf) {
                     this.openShelf();
                 } else if (next.modrinth) {

@@ -96,6 +96,20 @@ public enum LineIcon {
             return Math.min(segment(x, y, 18, 48, 18, 37), Math.min(segment(x, y, 32, 48, 32, 26), segment(x, y, 46, 48, 46, 15)));
         }
     },
+    /**
+     * The HUD editor: a screen's frame with a hotbar along its bottom and two small widgets in its
+     * top corners.
+     */
+    HUD {
+        @Override
+        float distance(float x, float y) {
+            float frame = Math.abs(box(x, y, 32, 32, 25, 19, 5));
+            float hotbar = solid(box(x, y, 32, 44, 10, 1.5f, 1.5f));
+            float left = solid(box(x, y, 19, 21, 3.5f, 1.5f, 1.5f));
+            float right = solid(box(x, y, 45, 21, 3.5f, 1.5f, 1.5f));
+            return Math.min(frame, Math.min(hotbar, Math.min(left, right)));
+        }
+    },
     /** Quit: the power symbol, a ring open at the top with a bar through the gap. */
     QUIT {
         @Override
