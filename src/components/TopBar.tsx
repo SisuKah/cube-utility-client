@@ -24,16 +24,17 @@ interface Props {
 // data-tauri-drag-region) move the window; double-clicking them maximizes it.
 export function TopBar({ tab, onTab, account }: Props) {
   return (
-    <header data-tauri-drag-region className="relative z-10 grid h-[76px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 pl-8 pr-4">
-      <div data-tauri-drag-region className="flex items-center gap-3">
+    <header data-tauri-drag-region data-cuc-target="topbar" className="relative z-10 grid h-[76px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 pl-8 pr-4">
+      <div data-tauri-drag-region data-cuc-target="brand" className="flex items-center gap-3">
         <Logo className="pointer-events-none size-[38px] shrink-0" />
-        <div className="pointer-events-none flex flex-col leading-tight">
+        {/* The character's "headline": the launcher's own name, which he kicks, tilts and borrows letters from. */}
+        <div data-cuc-target="headline" className="pointer-events-none flex flex-col leading-tight">
           <span className="text-base font-bold text-gold-bright">{config.brand.wordmarkTop}</span>
           <span className="text-[15px] font-medium">{config.brand.wordmarkBottom}</span>
         </div>
       </div>
 
-      <nav aria-label="Main" className="flex gap-1 rounded-xl border border-line bg-surface-2/75 p-1">
+      <nav aria-label="Main" data-cuc-target="tabs" className="flex gap-1 rounded-xl border border-line bg-surface-2/75 p-1">
         {TABS.map((t) => {
           const active = t.id === tab
           return (

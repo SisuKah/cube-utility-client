@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { DevPanel } from './components/DevPanel'
+import { LifeLayer } from './components/LifeLayer'
 import { SpaceBackdrop } from './components/SpaceBackdrop'
 import { TopBar, type Tab } from './components/TopBar'
 import { UpdateToast } from './components/UpdateToast'
-import { Home } from './screens/Home'
+import { Home, moodOf } from './screens/Home'
 import { Mods } from './screens/Mods'
 import { Settings } from './screens/Settings'
 import { useAccount } from './state/useAccount'
@@ -73,6 +74,8 @@ export function App() {
             />
           )}
         </AnimatePresence>
+        {/* The character's life outside the stage: over everything, never in the way of a click. */}
+        <LifeLayer mood={moodOf(launcher.phase)} />
         <DevPanel onPreview={preview} onPreviewLauncherUpdate={launcherUpdate.preview} />
       </div>
     </MotionConfig>

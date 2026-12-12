@@ -240,6 +240,30 @@ export function spawnCue(layer: HTMLElement, shake: HTMLElement, cue: Cue, x: nu
     return
   }
 
+  if (cue.kind === 'drop') {
+    // Water from the can: a few blue drops falling.
+    for (let i = 0; i < 3; i++) {
+      const el = place(layer, x + (Math.random() - 0.5) * 10 * scale, y, 'pointer-events-none absolute left-0 top-0 rounded-full')
+      const size = (3 + Math.random() * 2) * Math.max(0.6, scale)
+      el.style.width = `${size}px`
+      el.style.height = `${size * 1.4}px`
+      el.style.background = '#7cc8f2'
+      el.style.boxShadow = '0 0 6px rgb(124 200 242 / 0.6)'
+      const dy = (36 + Math.random() * 20) * scale
+      removeWhenDone(
+        el,
+        el.animate(
+          [
+            { transform: 'translate(-50%, -50%)', opacity: 1 },
+            { transform: `translate(-50%, -50%) translate(${(Math.random() - 0.5) * 8 * scale}px, ${dy}px)`, opacity: 0 }
+          ],
+          { duration: 450 + Math.random() * 200, easing: 'cubic-bezier(0.5, 0, 0.9, 0.6)' }
+        )
+      )
+    }
+    return
+  }
+
   // Bits of a block: a few for a hit, a shower when it breaks.
   const colors = context.colors ?? ['#8a8a8a']
   const count = cue.kind === 'burst' ? 16 : 6

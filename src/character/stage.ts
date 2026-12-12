@@ -1,5 +1,5 @@
 import { BLOCK_TILES, blockAtlas, tileIndex, type BlockTile } from './blocks'
-import { mat4, normalMatrix, rotateX, rotateY, scale, translate, type Mat4 } from './math'
+import { mat4, normalMatrix, rotateX, rotateY, rotateZ, scale, translate, type Mat4 } from './math'
 
 /** The platform the character stands on: a disc of glass this many skin pixels across, edge to centre. */
 export const PLATFORM_RADIUS = 13
@@ -23,6 +23,7 @@ precision mediump float;
 uniform float uTime;
 uniform float uRadius;
 uniform vec3 uRipple;
+uniform vec3 uHole;
 uniform float uStrength;
 varying vec2 vPos;
 const vec3 TEAL = vec3(0.275, 0.761, 0.722);
@@ -69,6 +70,17 @@ void main() {
     float wave = band(d, uRipple.z * 22.0, 0.9) * exp(-uRipple.z * 2.4) * inside;
     color += mix(TEAL, GOLD, 0.4) * wave;
     alpha += wave * 0.6;
+  }
+  // A hole dug through the glass: dark inside, a broken glowing edge around it.
+  if (uHole.z > 0.0) {
+    float d = length(vPos - uHole.xy);
+    float jag = 0.25 * sin(atan(vPos.y - uHole.y, vPos.x - uHole.x) * 9.0);
+    float hole = 1.0 - smoothstep(uHole.z - 0.25 + jag, uHole.z + jag, d);
+    color = mix(color, vec3(0.005, 0.012, 0.016), hole);
+    alpha = mix(alpha, 1.0, hole);
+    float rim = band(d, uHole.z + jag, 0.28) * inside;
+    color += mix(TEAL, GOLD, 0.5) * rim * 0.8;
+    alpha += rim * 0.5;
   }
   gl_FragColor = vec4(color, min(alpha, 1.0)) * uStrength;
 }`
@@ -171,6 +183,63 @@ export function link(gl: WebGLRenderingContext, vertex: string, fragment: string
   return program
 }
 
+/** What the character can hold in the right hand. */
+export type HandItem = 'pickaxe' | 'block' | 'can' | 'meteorite' | 'crystal' | 'flag' | 'moonRock' | 'alienPlant'
+
+interface ItemPart {
+  at: [number, number, number]
+  size: [number, number, number]
+  tile: BlockTile
+  glow?: number
+  rx?: number
+}
+
+/** Each item as boxes, from the fist (the handle sticks out forward, +z). */
+const ITEMS: Record<HandItem, ItemPart[]> = {
+  pickaxe: [
+    { at: [0, 0, 3.6], size: [1, 1, 10.5], tile: 'wood' },
+    { at: [0, 0.6, 8.6], size: [1.2, 9, 1.6], tile: 'goldBlock' },
+    { at: [0, 4.6, 8.0], size: [1.1, 1.4, 1.5], tile: 'goldBlock' },
+    { at: [0, -3.4, 8.0], size: [1.1, 1.4, 1.5], tile: 'goldBlock' }
+  ],
+  block: [{ at: [0, -0.5, 2.6], size: [3.4, 3.4, 3.4], tile: 'planks' }],
+  can: [
+    { at: [0, -1, 2.2], size: [2.6, 2.4, 2.6], tile: 'iron' },
+    { at: [0, -0.2, 4.6], size: [0.6, 0.6, 3], tile: 'iron', rx: -0.5 }
+  ],
+  meteorite: [{ at: [0, -0.6, 2.2], size: [2.6, 2.4, 2.6], tile: 'meteorite', glow: 0.25 }],
+  crystal: [
+    { at: [0, 0.8, 2], size: [1, 3.6, 1], tile: 'crystal', glow: 0.3 },
+    { at: [0.7, 0.2, 2.3], size: [0.8, 2.4, 0.8], tile: 'crystal', glow: 0.3, rx: 0.3 }
+  ],
+  flag: [
+    { at: [0, 2.4, 1.6], size: [0.35, 7, 0.35], tile: 'iron' },
+    { at: [0, 5.1, 3.0], size: [0.2, 1.7, 2.6], tile: 'goldBlock' }
+  ],
+  moonRock: [{ at: [0, -0.6, 2.2], size: [2.4, 2.2, 2.6], tile: 'moonRock' }],
+  alienPlant: [
+    { at: [0, 0.6, 2], size: [0.5, 2.8, 0.5], tile: 'alien' },
+    { at: [0, 2.4, 2], size: [1.6, 1.6, 1.6], tile: 'alien', glow: 0.35 }
+  ]
+}
+
+/** Something standing on the platform, built of boxes: his hut, the telescope, the plant, the pet. */
+export interface StageProp {
+  x: number
+  y: number
+  z: number
+  /** Size along each axis, in skin pixels. */
+  sx: number
+  sy: number
+  sz: number
+  ry?: number
+  rx?: number
+  rz?: number
+  tile: BlockTile
+  /** Lit from within (souvenirs that glow). */
+  glow?: number
+}
+
 /** A block standing on the platform (the one being mined). */
 export interface StageBlock {
   x: number
@@ -195,6 +264,10 @@ export interface StageState {
   block: StageBlock | null
   /** Whether the little cubes circle the platform. */
   orbiters: boolean
+  /** Everything he has built and found, and the pet. */
+  props: readonly StageProp[]
+  /** A hole dug through the platform (radius 0: none). */
+  hole: { x: number; z: number; r: number }
 }
 
 const ORBITERS: { radius: number; height: number; speed: number; phase: number; size: number; tile: BlockTile; tilt: number }[] = [
@@ -220,6 +293,7 @@ export class StageRenderer {
     pTime: WebGLUniformLocation | null
     pRadius: WebGLUniformLocation | null
     pRipple: WebGLUniformLocation | null
+    pHole: WebGLUniformLocation | null
     pStrength: WebGLUniformLocation | null
     bViewProjection: WebGLUniformLocation | null
     bModel: WebGLUniformLocation | null
@@ -248,6 +322,7 @@ export class StageRenderer {
       pTime: gl.getUniformLocation(p, 'uTime'),
       pRadius: gl.getUniformLocation(p, 'uRadius'),
       pRipple: gl.getUniformLocation(p, 'uRipple'),
+      pHole: gl.getUniformLocation(p, 'uHole'),
       pStrength: gl.getUniformLocation(p, 'uStrength'),
       bViewProjection: gl.getUniformLocation(b, 'uViewProjection'),
       bModel: gl.getUniformLocation(b, 'uModel'),
@@ -297,6 +372,7 @@ export class StageRenderer {
     gl.uniform1f(this.u.pTime, stage.time)
     gl.uniform1f(this.u.pRadius, PLATFORM_RADIUS)
     gl.uniform3f(this.u.pRipple, stage.ripple.x, stage.ripple.z, stage.ripple.age)
+    gl.uniform3f(this.u.pHole, stage.hole.x, stage.hole.z, stage.hole.r)
     gl.uniform1f(this.u.pStrength, stage.strength)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners)
     gl.enableVertexAttribArray(0)
@@ -310,7 +386,7 @@ export class StageRenderer {
   drawBlocks(viewProjection: Mat4, stage: StageState): void {
     const gl = this.gl
     const hasBlock = stage.block && stage.block.grow > 0.01
-    if (!hasBlock && !stage.orbiters) return
+    if (!hasBlock && !stage.orbiters && stage.props.length === 0) return
     gl.useProgram(this.blockProgram)
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(gl.LEQUAL)
@@ -344,6 +420,15 @@ export class StageRenderer {
       scale(m, s, s, s)
       this.drawCube(m, block.tile, block.crack, 0)
     }
+    for (const prop of stage.props) {
+      const m = this.reset()
+      translate(m, prop.x, prop.y, prop.z)
+      if (prop.ry) rotateY(m, prop.ry)
+      if (prop.rx) rotateX(m, prop.rx)
+      if (prop.rz) rotateZ(m, prop.rz)
+      scale(m, prop.sx, prop.sy, prop.sz)
+      this.drawCube(m, prop.tile, 0, prop.glow ?? 0)
+    }
     if (stage.orbiters) {
       for (const o of ORBITERS) {
         const angle = o.phase + stage.time * o.speed
@@ -358,10 +443,11 @@ export class StageRenderer {
   }
 
   /**
-   * A golden pickaxe in the right hand (`hand` is the right arm's matrix), grown by `amount`:
-   * the handle sticks out forward from the fist, the head across its far end.
+   * Something in the right hand (`hand` is the right arm's matrix), grown by `amount`: a golden
+   * pickaxe (handle forward from the fist, head across its far end), a block, a watering can, a
+   * souvenir.
    */
-  drawTool(viewProjection: Mat4, hand: Mat4, slim: boolean, amount: number): void {
+  drawTool(viewProjection: Mat4, hand: Mat4, slim: boolean, amount: number, item: HandItem = 'pickaxe'): void {
     if (amount <= 0.01) return
     const gl = this.gl
     gl.useProgram(this.blockProgram)
@@ -387,20 +473,15 @@ export class StageRenderer {
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12)
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24)
     const gripX = slim ? -0.5 : -1
-    const parts: { at: [number, number, number]; size: [number, number, number]; tile: BlockTile }[] = [
-      { at: [0, 0, 3.6], size: [1, 1, 10.5], tile: 'wood' },
-      { at: [0, 0.6, 8.6], size: [1.2, 9, 1.6], tile: 'goldBlock' },
-      { at: [0, 4.6, 8.0], size: [1.1, 1.4, 1.5], tile: 'goldBlock' },
-      { at: [0, -3.4, 8.0], size: [1.1, 1.4, 1.5], tile: 'goldBlock' }
-    ]
-    for (const part of parts) {
+    for (const part of ITEMS[item]) {
       const m = this.model
       m.set(hand)
       translate(m, gripX, -9.6, 0)
       scale(m, amount, amount, amount)
       translate(m, part.at[0], part.at[1], part.at[2])
+      if (part.rx) rotateX(m, part.rx)
       scale(m, part.size[0], part.size[1], part.size[2])
-      this.drawCube(m, part.tile, 0, 0.08)
+      this.drawCube(m, part.tile, 0, part.glow ?? 0.08)
     }
   }
 
