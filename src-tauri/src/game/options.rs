@@ -92,12 +92,31 @@ pub struct Found {
 /// CurseForge and Lunar Client. Mods keep files called options.txt in their config folders
 /// too, so only game folders are looked at.
 pub fn find_others(appdata: &Path, home: &Path) -> Vec<Found> {
+    find_in(appdata, home, "options.txt")
+}
+
+/// The file called `name` in each of the player's other Minecraft game folders (the ones
+/// `find_others` looks in), newest first. servers.dat lives next to options.txt.
+pub fn find_in(appdata: &Path, home: &Path, name: &str) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    let mut add = |dir: PathBuf, label: String| {
-        let path = dir.join("options.txt");
-        let Ok(meta) = std::fs::metadata(&path) else { return };
+    for (dir, label) in game_dirs(appdata, home) {
+        let path = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_file() && !found.iter().any(|other| same_file(&other.path, &path)) {
             found.push(Found { path, label, modified: meta.modified().unwrap_or(UNIX_EPOCH) });
+        }
+    }
+    found.sort_by_key(|other| std::cmp::Reverse(other.modified));
+    found
+}
+
+/// The game folders of the player's other Minecraft installs that are there, with where
+/// they're from, the Minecraft Launcher's own first.
+pub fn game_dirs(appdata: &Path, home: &Path) -> Vec<(PathBuf, String)> {
+    let mut found: Vec<(PathBuf, String)> = Vec::new();
+    let mut add = |dir: PathBuf, label: String| {
+        if dir.is_dir() && !found.iter().any(|(other, _)| same_file(other, &dir)) {
+            found.push((dir, label));
         }
     };
 
@@ -121,12 +140,10 @@ pub fn find_others(appdata: &Path, home: &Path) -> Vec<Found> {
     for (name, dir) in folders(&home.join(".lunarclient").join("profiles")) {
         add(dir, format!("Lunar Client · {name}"));
     }
-
-    found.sort_by_key(|other| std::cmp::Reverse(other.modified));
     found
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 

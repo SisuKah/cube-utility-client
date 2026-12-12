@@ -6,9 +6,12 @@ pub mod install;
 pub mod java;
 pub mod launch;
 pub mod mod_configs;
+pub mod nbt;
 pub mod options;
 pub mod rules;
+pub mod screenshots;
 pub mod server_packs;
+pub mod servers;
 pub mod version;
 
 pub use install::{resolve, GamePlan};
