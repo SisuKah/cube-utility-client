@@ -3,9 +3,14 @@
 Patch notes, newest first. The newest section is what players see as "What's new" after the
 next release. `npm run pack:add` adds a section for you.
 
-## Cube Utility Client 1.2.3-beta.1+mc26.3
+## Cube Utility Client 1.2.4-beta.1+mc26.3: /sitereport
 
 - /sitereport reports a player on CubeCraft's report site from the game: Tab picks the player and the offence, F2 screenshots get a [Report] button, and /sitereport login signs in once.
+- Typing in the report site sign-in box works now: before, it took no keys.
+
+## Cube Utility Client 1.2.3: no resource pack question on CubeCraft
+
+- Joining CubeCraft no longer stops to ask about its resource pack: the pack loads on its own. If you'd rather play without it, set CubeCraft to "Disabled" under Server Resource Packs in Multiplayer, Edit, and that choice stays.
 
 ## Cube Utility 1.9.0: simpler /lb and party leaderboards
 

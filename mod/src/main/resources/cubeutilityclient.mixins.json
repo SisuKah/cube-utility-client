@@ -23,6 +23,7 @@
     "RealmsClientAccessor",
     "ScreenMixin",
     "ScreenshotMixin",
+    "ServerDataMixin",
     "SodiumResourcePackScannerMixin",
     "SoundManagerMixin",
     "TntRendererMixin",

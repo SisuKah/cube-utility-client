@@ -721,26 +721,51 @@ async fn install(app: &AppHandle, plan: &GamePlan, missing: Vec<Download>) -> Re
 /// launch the player's settings come over from the Minecraft they already play. Keys for mods a
 /// pack update brought get the pack's binding once, and so do the settings the pack decides, in
 /// options.txt and in mods' config files (no lower frame rate while idle), and CubeCraft's
-/// resource pack. A problem here never stops the game from starting.
+/// resource pack. The servers in the player's other installs join the server list, and the
+/// screenshots folder is the Minecraft Launcher's, with the other installs' screenshots copied
+/// in. A problem here never stops the game from starting.
 async fn prepare_options(app: &AppHandle, launcher: &Launcher) {
     let paths = launcher.paths.clone();
     let server_packs = launcher.installed_manifest().map(|m| m.server_packs.clone()).unwrap_or_default();
     let (appdata, home) = (app.path().data_dir().ok(), app.path().home_dir().ok());
     let prepared = tokio::task::spawn_blocking(move || {
-        let others = match (appdata, home) {
-            (Some(appdata), Some(home)) => game::options::find_others(&appdata, &home),
-            _ => Vec::new(),
+        let (others, other_servers, game_dirs) = match (&appdata, &home) {
+            (Some(appdata), Some(home)) => (
+                game::options::find_others(appdata, home),
+                game::options::find_in(appdata, home, "servers.dat"),
+                game::options::game_dirs(appdata, home).into_iter().map(|(dir, _)| dir).collect(),
+            ),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
         };
         let prepared = game::options::prepare(&paths, &others);
         let keys = game::options::give_pack_keys(&paths);
         let settings = [game::options::give_pack_settings(&paths), game::mod_configs::give_pack_settings(&paths)];
-        (prepared, keys, settings, game::server_packs::switch_on(&paths, &server_packs))
+        let servers = game::servers::bring_over(&paths, &other_servers);
+        let minecraft = appdata.map(|appdata| appdata.join(".minecraft"));
+        let screenshots = game::screenshots::share(&paths, minecraft.as_deref(), &game_dirs);
+        (prepared, keys, settings, game::server_packs::switch_on(&paths, &server_packs), servers, screenshots)
     })
     .await;
-    let Ok((prepared, keys, settings, packs)) = prepared else {
+    let Ok((prepared, keys, settings, packs, servers, screenshots)) = prepared else {
         tracing::warn!("couldn't prepare options.txt");
         return;
     };
+    match servers {
+        Ok(servers) if !servers.is_empty() => tracing::info!("added {} server(s) from the player's other Minecraft installs", servers.len()),
+        Ok(_) => {}
+        Err(error) => tracing::warn!("couldn't add the servers from the player's other Minecraft installs ({error})"),
+    }
+    match screenshots {
+        Ok(shared) => {
+            if let Some(folder) = &shared.linked {
+                tracing::info!("the screenshots folder is now {} ({} of the client's own moved there)", folder.display(), shared.moved);
+            }
+            if shared.copied > 0 {
+                tracing::info!("copied {} screenshot(s) from the player's other Minecraft installs", shared.copied);
+            }
+        }
+        Err(error) => tracing::warn!("couldn't share the screenshots folder ({error})"),
+    }
     match packs {
         Ok(packs) if !packs.is_empty() => tracing::info!("switched on {} so the game starts with it", packs.join(", ")),
         Ok(_) => {}

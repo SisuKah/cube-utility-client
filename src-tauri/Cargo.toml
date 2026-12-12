@@ -30,3 +30,7 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 tracing-appender = "0.2"
 cuc-manifest = { path = "../crates/manifest" }
+
+[target."cfg(windows)".dependencies]
+# The client's screenshots folder links to the Minecraft Launcher's (game/screenshots.rs).
+junction = "2.1"
