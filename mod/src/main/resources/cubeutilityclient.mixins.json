@@ -21,6 +21,7 @@
     "PlayerTabOverlayMixin",
     "RealmsClientAccessor",
     "ScreenMixin",
+    "ServerDataMixin",
     "SodiumResourcePackScannerMixin",
     "SoundManagerMixin",
     "TntRendererMixin",
