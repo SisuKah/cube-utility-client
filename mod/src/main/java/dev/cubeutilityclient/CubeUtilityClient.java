@@ -5,6 +5,9 @@ import com.mojang.logging.LogUtils;
 import dev.cubeutilityclient.compat.ModMenuCompat;
 import dev.cubeutilityclient.lobby.LobbyDecorations;
 import dev.cubeutilityclient.render.Pipelines;
+import dev.cubeutilityclient.report.RecentPlayers;
+import dev.cubeutilityclient.report.ReportCommand;
+import dev.cubeutilityclient.report.SignInScreen;
 import dev.cubeutilityclient.settings.SettingsScreen;
 import dev.cubeutilityclient.shelf.Shelf;
 import dev.cubeutilityclient.tab.OnlinePlayers;
@@ -57,6 +60,11 @@ public final class CubeUtilityClient implements ClientModInitializer {
         // Faster CubeCraft lobbies: far floating decorations aren't drawn there.
         ClientTickEvents.END_CLIENT_TICK.register(LobbyDecorations::tick);
 
+        // /sitereport: reports on reports.cubecraft.net from the game, with Tab for whom and why.
+        ReportCommand.register();
+        ClientTickEvents.END_CLIENT_TICK.register(RecentPlayers::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(ReportCommand::tick);
+
         // In a world with no menu open, the key works like any other.
         ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
             while (SETTINGS_KEY.consumeClick()) {
@@ -74,7 +82,7 @@ public final class CubeUtilityClient implements ClientModInitializer {
         });
         // In menus too (the title screen, the pause menu, options), unless the player is typing.
         ScreenEvents.AFTER_INIT.register((minecraft, screen, width, height) -> {
-            if (screen instanceof SettingsScreen || screen instanceof ChatScreen) {
+            if (screen instanceof SettingsScreen || screen instanceof ChatScreen || screen instanceof SignInScreen) {
                 return;
             }
             ScreenKeyboardEvents.afterKeyPress(screen).register((current, event) -> {

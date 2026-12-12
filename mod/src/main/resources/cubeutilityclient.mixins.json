@@ -6,6 +6,7 @@
   "client": [
     "AbstractButtonMixin",
     "AbstractSliderButtonMixin",
+    "ChatScreenMixin",
     "ConnectionMixin",
     "DisplayMixin",
     "FontMixin",
@@ -21,6 +22,7 @@
     "PlayerTabOverlayMixin",
     "RealmsClientAccessor",
     "ScreenMixin",
+    "ScreenshotMixin",
     "SodiumResourcePackScannerMixin",
     "SoundManagerMixin",
     "TntRendererMixin",
